@@ -1,0 +1,152 @@
+# ADR 0054 — OCR nota fiscal: avaliação de caminhos (spike S250b)
+
+- **Data:** 2026-11-28
+- **Sprint:** S250b (Boss escolha B+spike 2026-11-28 pós S250 Tesseract teto 0/4 Froiz)
+- **Status:** Proposto · aguardando tabela com mais tickets + decisão Boss
+- **Tipo:** **SPIKE DE DECISÃO** — nenhum código de produção incluído. PR aberto pra discussão/review; **NÃO merge direto**.
+- **Relaciona:** ADR 0053 (S250 preprocess+benchmark), memory `project-mvp-stack-zero-cost` (VETA AWS/GCP/Azure *pago*), memory `project-sprint-250b-ocr-nits-backlog`.
+
+## Contexto — por que S250b existe
+
+ADR 0053 (S250) adicionou preprocessing aggressive + PSM configurável + benchmark harness. QA rodou o benchmark contra `froiz-2026-11-10.jpg` (ticket Froiz real, 3 items, 11.63€). Resultado empírico (`qa-benchmark-s250.md`):
+
+| aggressive | psm | total certo | date certa | items ±1 |
+|------------|-----|-------------|------------|----------|
+| false | 4 | 0/1 (0%) | 0/1 (0%) | 1/1 (100%) |
+| false | 6 | 0/1 (0%) | 0/1 (0%) | 0/1 (0%) |
+| true | 4 | 0/1 (0%) | 0/1 (0%) | 1/1 (100%) |
+| true | 6 | 0/1 (0%) | 0/1 (0%) | 0/1 (0%) |
+
+**Tesseract teto: 0/4 total certo + 0/4 date certa**. DoD Boss ≥80 % FALHA em todas as combinações, inclusive com preprocess agressivo + PSM otimizado. Preprocess ajuda itens (+0 → +2) mas não bate o total porque o layout do rodapé Froiz tem glifos pequenos espaçados (TOTAL seguido de valor com separador visual) que Tesseract confunde mesmo com threshold+upscale+contraste.
+
+Boss abriu S250b spike pra comparar 3 caminhos alternativos antes de fechar o fix em prod.
+
+## Caminhos avaliados
+
+### Caminho 1 — Self-host PaddleOCR OU docTR como job sob demanda
+
+**Arquitetura:** sidecar Python exposto como HTTP service local (ou mesmo processo via `python-shell`/subprocess), chamado pelo `ReceiptsProcessor` (BullMQ) apenas **on-receipt-upload trigger** — não roda 24/7. Boot sob demanda, matar após idle (configurável).
+
+**Modelos:**
+
+| Engine | Size docker | Model file | Inferência CPU | Inferência GPU | Accuracy (SROIE) |
+|--------|-------------|------------|----------------|----------------|-------------------|
+| PaddleOCR mobile (PP-OCRv4) | ~500MB | ~10MB | 2-5 s / ticket | — | 85-93 % total/date receipts |
+| PaddleOCR server | ~600MB | ~150MB | 5-15 s | 1-2 s | 90-96 % |
+| docTR (db_resnet50+crnn_vgg16) | ~800MB | ~250MB | 10-30 s | 2-4 s | 88-94 % |
+
+**Restrições Render free tier:**
+
+- Service web atual (cesta-api NestJS) usa ~250-350MB RAM. Limite 512MB. Sobra ~150-250MB pra PaddleOCR processar — **muito apertado**.
+- 2º service Python 24/7: free tier dá 750h/mês combinado = **1 service fica**, 2º estoura em ~15 dias.
+- Alternativa: rodar PaddleOCR em **processo filho do próprio NestJS**, lifecycle controlado por BullMQ (spawn on demand, kill após idle). RAM pico transitório ~400-600MB — joga fora o cesta-api processo durante o burst.
+
+**Métricas a medir no spike (pré-decisão):**
+
+- [ ] RAM pico (start Node baseline + PaddleOCR spawn) em container Docker local.
+- [ ] Cold start (spawn Python + load model) — esperado 3-8 s.
+- [ ] Inferência 1 ticket Froiz — esperado 2-5 s PaddleOCR mobile.
+- [ ] Inferência batch 3 tickets concorrentes (simula fila BullMQ).
+- [ ] Docker image size final (impacta cold start Render deploy).
+
+**Prós:** $0 custo recorrente · acurácia 85-95 % plausível · stack preservado (Node app principal).
+**Contras:** complexidade Python+Node bridge · risco OOM Render free · deploy image pesada (~500MB+) encarece rebuild time · requires maintenance stack adicional.
+
+### Caminho 2 — API free tier externa
+
+**Candidatas:**
+
+| API | Free tier | Latência | Accuracy receipts | Custo pós free | Requer |
+|-----|-----------|----------|-------------------|----------------|--------|
+| OCR.space | 25 000 req/mês | 1-3 s | 70-85 % | $0.001-0.003/req | conta OCR.space (email), API key |
+| Google Cloud Vision | 1 000 req/mês | 500 ms-1.5 s | 93-97 % (`DOCUMENT_TEXT_DETECTION`) | $1.50/1k req | conta GCP + billing cadastrado |
+| Mindee Receipts API | 250 req/mês | 1-2 s | 95 %+ (receipt-specific) | $0.10/req | conta Mindee + API key |
+| Azure Form Recognizer | 500 páginas/mês | 1-2 s | 95 %+ (prebuilt-receipt) | $0.50/1k | conta Azure + billing |
+
+**Status memory VETO:**
+
+> Memory `project-mvp-stack-zero-cost`: "VETO upgrade novo sem user aprovar; Carrefour/Alcampo pós-MVP". AWS Textract / GCP Vision / Azure *em modo pago* bloqueados por essa regra. Modo free tier precisa Boss escalar pro user decidir se aceita cadastrar billing (GCP exige cartão mesmo pra free tier).
+
+**OCR.space** é a única candidata que **não exige billing cadastrado** — signup só com email + API key grátis. 25k req/mês > uploads esperados do MVP (<1k/mês). Accuracy 70-85 % em receipts espanhol pode ser suficiente combinada com `receipt-parser` que já é tolerante a variações.
+
+**Métricas a medir:**
+
+- [ ] POST request Froiz 1.2MB → tempo total + raw text extraído.
+- [ ] parseReceipt(raw) → total/date/items match ground-truth.
+- [ ] Mesma bateria 5-10 tickets (Froiz + Mercadona + DIA) quando disponível.
+
+**Prós:** zero infra nova · latência boa · accuracy alta (especialmente Vision/Mindee).
+**Contras:** depende user criar conta externa · VETO parcial memory · risco fornecedor sunset free tier · PII sai do controle Cesta (privacidade: OCR.space afirma zero retention em paid plan; free tier incerto).
+
+### Caminho 3 — Tesseract crop região de interesse por layout de mercado
+
+**Arquitetura:** zero stack change. Antes de rodar Tesseract, usar sharp pra cropar apenas a região do TOTAL baseado no layout conhecido do mercado (`SUPERMARKET_KEYWORDS` já detecta mercado via header). Tesseract roda **só na região recortada** — menos ruído, texto maior, menor chance de erro.
+
+**Heurística por mercado (observado em tickets reais):**
+
+| Mercado | Região TOTAL | Região DATA |
+|---------|--------------|-------------|
+| Froiz | últimas 20 % da altura, 60-100 % da largura (rodapé direita) | topo 15 %, após nome loja |
+| Mercadona | últimas 15 % altura, full width (linha "TOTAL ... €" centralizada) | topo 20 %, após "N° OPERACIÓN" |
+| DIA | últimas 18 % altura, 55-100 % largura | topo 10 %, entre nome loja e primeiro item |
+| default | últimas 25 %, full width | topo 20 %, full width |
+
+**Pipeline:**
+
+1. Run Tesseract na imagem inteira → obtém `supermarketSlug` (já funciona 100 %).
+2. Lookup região TOTAL + região DATA por slug (fallback `default`).
+3. sharp crop(x, y, w, h) + aggressive preprocess + resize 2x pra region (texto maior, ainda menor que imagem full).
+4. Tesseract run na região → parseia só esse trecho pra total/date.
+5. Items: continua parse full-image (nomes de item variam em posição; só total/date são fixos).
+
+**Métricas a medir (prototipável em scripts/):**
+
+- [ ] Accuracy total/date no mesmo test set (Froiz atual + 5-10 adicionais).
+- [ ] Latência adicional (3 Tesseract calls vs 1): esperado +50-100 %.
+- [ ] Robustez a rotação/skew — heurística assume rotation=0.
+
+**Prós:** $0 custo · zero infra nova · stack preservado · explica melhor onde falha (region visível).
+**Contras:** heurísticas layout quebram com template redesign do mercado · requer manutenção per-mercado · ganho marginal se root cause é qualidade imagem (não posição).
+
+## Tabela comparativa (preenchimento pendente — spike em curso)
+
+| Métrica | Caminho 1 PaddleOCR | Caminho 2 OCR.space free | Caminho 3 Tesseract crop |
+|---------|---------------------|--------------------------|--------------------------|
+| **Total certo %** (test set) | TBD spike | TBD spike | TBD spike |
+| **Date certa %** | TBD spike | TBD spike | TBD spike |
+| **Custo $/mês prod** | $0 (Render free apertado) | $0 até 25k req/mês | $0 |
+| **RAM pico** | 400-600 MB (burst) | +0 MB | +0 MB |
+| **Latência p50** | 3-8 s | 1-3 s | 2-4 s |
+| **Cold start (free tier)** | +3-8 s spawn | +500 ms TLS | 0 ms |
+| **Esforço dev** | 3-5 dias | 1-2 dias | 2-3 dias |
+| **Deploy change** | Docker + Python runtime | API key env var | nenhuma |
+| **PII compliance** | 100 % self-host | API vendor tem acesso | 100 % self-host |
+
+## Recomendação preliminar (TBD pós spike)
+
+**Antes do spike real** (puramente research-based), a ordem sugerida é:
+
+1. **Primeiro experimentar Caminho 3 (Tesseract crop)** — é o mais barato de testar (prototipa em `scripts/ocr-spike-crop.mjs` rodando contra os tickets QA sem mexer no cesta-api). Se bater DoD 80 % → fecha sem infra nova.
+2. **Se Caminho 3 ficar <70 %, testar Caminho 2 (OCR.space)** — Boss escala pro user criar conta grátis (25k/mês cobre MVP). Risco PII compartilhado precisa aviso user.
+3. **Caminho 1 (PaddleOCR) é último recurso** — complexidade e risco OOM Render não justificam se Caminhos 2/3 chegarem. Fica pra S251+ se escala do MVP exigir self-host total.
+
+A recomendação final sai quando:
+
+1. User fornecer 5-10 tickets adicionais (Boss pediu).
+2. Spike rodar as 3 opções no mesmo test set.
+3. Tabela preenchida.
+
+## Entregas do spike (não-prod)
+
+- Este ADR.
+- `scripts/ocr-spike-crop.mjs` — prototipo Caminho 3 (opcional se tempo).
+- `scripts/ocr-spike-ocrspace.mjs` — prototipo Caminho 2 (opcional, requer `OCRSPACE_API_KEY` env).
+- `qa-benchmark-s250.md` já commitado como baseline Tesseract.
+
+**NÃO** mexe em `cesta-api/src/modules/receipts/ocr.service.ts` nem `receipt-parser.ts`. Nenhum PR merge direto; PR fica aberto pra discussão + review Boss/Reviewer.
+
+## Decisões abertas (Boss resolve)
+
+- (A) Autorizar Dev escalar pro user criar conta OCR.space mesmo no spike (pra rodar Caminho 2 com tickets reais) OU deixar como research-only?
+- (B) Caso Caminho 1 viável: Render free aguenta burst PaddleOCR OR pagar Render Starter (US$7/mês) pro service?
+- (C) PII: OCR.space free tier não assina DPA; aceitar risco MVP OU só caminho self-host?
