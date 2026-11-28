@@ -107,3 +107,17 @@ OCR_AGGRESSIVE_PREPROCESS=1
 ```
 
 Desativar = remover as duas vars. Nenhuma migração de dado.
+
+## Hotfix S250 (Reviewer pós-merge · CI UnknownDependenciesException)
+
+Boot em `cesta-api` quebrou com `UnknownDependenciesException: Nest can't resolve OcrService (?) index [0]` no step "Dump OpenAPI spec ADR 0022". Root: `constructor(config: OcrServiceConfig = {})` — Nest DI via `reflect-metadata` emite `Object` como runtime type pra parâmetro cuja tipagem é uma interface TS. Sem provider registrado, o container não resolve e o boot falha.
+
+Fix opção (b) do Reviewer — **menor cirurgia**, mantém env como única fonte:
+
+- Remove `OcrServiceConfig` interface.
+- `constructor()` sem parâmetro.
+- `resolvePsm()` / `resolveAggressive()` leem `process.env.OCR_PSM` / `OCR_AGGRESSIVE_PREPROCESS` inline (sem `fromConfig`).
+- Specs setam via `process.env.OCR_PSM = '4'` + `new OcrService()` em vez de `new OcrService({ psm: 4 })`.
+- 1 spec consolidado (PSM 4 via env) · total **23/23 pass** (antes 24/24 via config+env duplicado).
+
+Alternativas descartadas: (a) `@Optional() @Inject('OCR_CONFIG')` — exige provider na module com token manual; (c) token provider explícito em `receipts.module.ts` — mesma complexidade. Env-only é suficiente pra prod (Render env vars) + benchmark harness (spawn env var).

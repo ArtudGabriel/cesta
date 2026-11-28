@@ -59,11 +59,6 @@ const MIN_UPSCALE_WIDTH = 1500;
 
 export type OcrPsm = 4 | 6;
 
-export interface OcrServiceConfig {
-  psm?: OcrPsm;
-  aggressivePreprocess?: boolean;
-}
-
 export interface OcrResult {
   text: string;
   timings: {
@@ -79,18 +74,20 @@ export interface OcrResult {
 }
 
 /**
- * Sprint 250: resolve PSM default vindo de config DI OU env OCR_PSM.
- * Tipagem defensiva — aceita '4'/'6' string (env) ou 4/6 number.
+ * Sprint 250 hotfix (Reviewer S250 CI failure): lê só env, sem param
+ * constructor. Nest DI com `reflect-metadata` emite `Object` pra interface
+ * TS → UnknownDependenciesException no boot ("Nest can't resolve OcrService
+ * (?) index [0]"). Removendo o parâmetro, o service continua um
+ * `@Injectable()` zero-arg que Nest instancia sozinho. Specs setam via
+ * `process.env.OCR_PSM` / `OCR_AGGRESSIVE_PREPROCESS` antes de `new OcrService()`.
  */
-function resolvePsm(fromConfig: OcrPsm | undefined): OcrPsm {
-  if (fromConfig === 4 || fromConfig === 6) return fromConfig;
+function resolvePsm(): OcrPsm {
   const raw = process.env.OCR_PSM?.trim();
   if (raw === '4') return 4;
   return 6;
 }
 
-function resolveAggressive(fromConfig: boolean | undefined): boolean {
-  if (typeof fromConfig === 'boolean') return fromConfig;
+function resolveAggressive(): boolean {
   const raw = process.env.OCR_AGGRESSIVE_PREPROCESS?.trim();
   return raw === '1' || raw === 'true';
 }
@@ -124,9 +121,9 @@ export class OcrService implements OnModuleDestroy {
   private readonly psm: OcrPsm;
   private readonly aggressivePreprocess: boolean;
 
-  constructor(config: OcrServiceConfig = {}) {
-    this.psm = resolvePsm(config.psm);
-    this.aggressivePreprocess = resolveAggressive(config.aggressivePreprocess);
+  constructor() {
+    this.psm = resolvePsm();
+    this.aggressivePreprocess = resolveAggressive();
   }
 
   async extractTextFromImage(imagePath: string): Promise<OcrResult> {

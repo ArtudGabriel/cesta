@@ -212,20 +212,13 @@ describe('OcrService (Sprint 240 #14)', () => {
       await s.onModuleDestroy();
     });
 
-    it('PSM 4 via config constructor aplicado (SINGLE_COLUMN)', async () => {
-      const s = new OcrService({ psm: 4 });
+    it('PSM 4 via env OCR_PSM=4 aplicado (SINGLE_COLUMN)', async () => {
+      process.env.OCR_PSM = '4';
+      const s = new OcrService();
       const r = await s.extractTextFromImage('/tmp/a.jpg');
       expect(mockSetParameters).toHaveBeenCalledWith({
         tessedit_pageseg_mode: '4',
       });
-      expect(r.timings.psm).toBe(4);
-      await s.onModuleDestroy();
-    });
-
-    it('PSM via env OCR_PSM=4 override quando config vazio', async () => {
-      process.env.OCR_PSM = '4';
-      const s = new OcrService();
-      const r = await s.extractTextFromImage('/tmp/a.jpg');
       expect(r.timings.psm).toBe(4);
       await s.onModuleDestroy();
     });
@@ -247,8 +240,9 @@ describe('OcrService (Sprint 240 #14)', () => {
       expect(r.timings.upscaled).toBe(false);
     });
 
-    it('aggressivePreprocess ON chama linear+threshold+median na ordem', async () => {
-      const s = new OcrService({ aggressivePreprocess: true });
+    it('aggressivePreprocess ON via env chama linear+threshold+median na ordem', async () => {
+      process.env.OCR_AGGRESSIVE_PREPROCESS = '1';
+      const s = new OcrService();
       const r = await s.extractTextFromImage('/tmp/a.jpg');
       expect(sharpInstance.linear).toHaveBeenCalledWith(1.3, -40);
       expect(sharpInstance.threshold).toHaveBeenCalledWith(170);
@@ -266,8 +260,9 @@ describe('OcrService (Sprint 240 #14)', () => {
     });
 
     it('aggressive + width < 1500 dispara upscale lanczos3', async () => {
+      process.env.OCR_AGGRESSIVE_PREPROCESS = '1';
       sharpInstance.metadata.mockResolvedValue({ width: 1000 });
-      const s = new OcrService({ aggressivePreprocess: true });
+      const s = new OcrService();
       const r = await s.extractTextFromImage('/tmp/small.jpg');
       expect(sharpInstance.resize).toHaveBeenCalledWith({
         width: 1500,
@@ -286,8 +281,9 @@ describe('OcrService (Sprint 240 #14)', () => {
     });
 
     it('width > 2000 sempre faz downscale (sem considerar aggressive)', async () => {
+      process.env.OCR_AGGRESSIVE_PREPROCESS = '1';
       sharpInstance.metadata.mockResolvedValue({ width: 4000 });
-      const s = new OcrService({ aggressivePreprocess: true });
+      const s = new OcrService();
       const r = await s.extractTextFromImage('/tmp/big.jpg');
       expect(sharpInstance.resize).toHaveBeenCalledWith({ width: 2000 });
       expect(r.timings.resized).toBe(true);
