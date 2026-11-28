@@ -31,9 +31,12 @@ import {
   canonicalSize,
   classifyTypeKey,
   equivalentGroupKey,
+  huevoQty,
   sizeCanon,
   variantCanon,
 } from './lib/equivalent-types.mjs';
+
+const HUEVO_QTY_WHOLESALE_THRESHOLD = 30;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const require_ = createRequire(
@@ -99,31 +102,49 @@ async function fetchHuevos(prisma) {
 function enrich(row) {
   const extractedBrand = row.brand ?? extractBrand(row.name);
   let typeKey = classifyTypeKey(row.name, extractedBrand);
-  // Replica match-equivalent.mjs: ovos sem packageUnit=UNIT caem fora (ovo
-  // chocolate/novidades em GRAM).
+  let dropReason = null;
+  // Replica match-equivalent.mjs: ovos sem packageUnit=UNIT caem fora.
   if (typeKey === 'huevos' && row.package_unit) {
     const u = String(row.package_unit).toUpperCase();
-    if (u !== 'UNIT') typeKey = null;
+    if (u !== 'UNIT') {
+      typeKey = null;
+      dropReason = 'non-unit-pack';
+    }
+  }
+  // Sprint 245d-b: qty mandatory + wholesale (>30) drop pra huevos.
+  let qty = null;
+  if (typeKey === 'huevos') {
+    qty = huevoQty(row.name, row.package_size, row.package_unit);
+    if (qty == null) {
+      typeKey = null;
+      dropReason = 'no-qty';
+    } else if (qty > HUEVO_QTY_WHOLESALE_THRESHOLD) {
+      typeKey = null;
+      dropReason = 'wholesale';
+    }
   }
   const brand = inferPrivateLabel(extractedBrand, typeKey, row.super_slugs) ?? extractedBrand;
-  // Replica regra match-equivalent.mjs: huevos ignora canonical size do DB e
-  // usa constante; para outros typeKeys mostra canonicalSize real pra poder
-  // comparar se algum produto escapa do classifier.
+  // Huevos: canonical size fixo (qty vai pro variantKey).
   let size;
   if (typeKey === 'huevos') {
     size = HUEVO_CANONICAL_SIZE;
   } else {
     size = canonicalSize(row.name, row.package_size, row.package_unit);
   }
-  const variantKey = typeKey ? variantCanon(row.name, typeKey) : variantCanon(row.name);
-  const groupKey = typeKey ? equivalentGroupKey(typeKey, size, row.name) : null;
-  return { ...row, brand, typeKey, size, variantKey, groupKey };
+  const variantKey = typeKey
+    ? variantCanon(row.name, typeKey, row.package_size, row.package_unit)
+    : variantCanon(row.name);
+  const groupKey = typeKey
+    ? equivalentGroupKey(typeKey, size, row.name, row.package_size, row.package_unit)
+    : null;
+  return { ...row, brand, typeKey, size, variantKey, groupKey, qty, dropReason };
 }
 
 function pickVariantAxes(variantKey) {
   const tokens = variantKey ? variantKey.split(',').filter(Boolean) : [];
-  const grade = tokens.find((t) => /^huevo_(xl|l|m|s)$/.test(t)) ?? null;
-  const qty = tokens.find((t) => /^huevo_qty_/.test(t)) ?? null;
+  // Sprint 245d-b: aceita grade mixed (huevo_ml / huevo_lxl) além das pure.
+  const grade = tokens.find((t) => /^huevo_(xl|lxl|l|ml|m|s)$/.test(t)) ?? null;
+  const qty = tokens.find((t) => /^huevo_qty_\d+$/.test(t)) ?? null;
   const cria = tokens.find((t) =>
     /^huevo_(camperos|ecologicos|suelo|jaula)$/.test(t),
   ) ?? null;
@@ -157,16 +178,25 @@ async function main() {
     const insidePilot = enriched.filter((r) => r.typeKey === 'huevos');
     const outsidePilot = enriched.filter((r) => r.typeKey !== 'huevos');
 
+    const dropReasonHist = new Map();
+    for (const r of outsidePilot) {
+      const key = r.dropReason ?? 'other';
+      dropReasonHist.set(key, (dropReasonHist.get(key) ?? 0) + 1);
+    }
+
     console.log('=== PIPELINE FUNNEL ===');
     console.log(`  Total:                 ${enriched.length}`);
-    console.log(`  Dentro do piloto:      ${insidePilot.length} (typeKey=huevos)`);
+    console.log(`  Dentro do piloto:      ${insidePilot.length} (typeKey=huevos + qty ∈ (0, ${HUEVO_QTY_WHOLESALE_THRESHOLD}])`);
     console.log(`  FORA do piloto:        ${outsidePilot.length}`);
+    for (const [reason, n] of [...dropReasonHist.entries()].sort((a, b) => b[1] - a[1])) {
+      console.log(`    - ${reason}: ${n}`);
+    }
 
     if (raw && outsidePilot.length > 0) {
       console.log('\n=== FORA DO PILOTO (--raw) ===');
       for (const r of outsidePilot) {
         console.log(
-          `  "${r.name}" [${r.brand ?? '∅'}] pkg=${r.package_size}/${r.package_unit} supers=${(r.super_slugs ?? []).join(',')}`,
+          `  [${r.dropReason ?? 'other'}] "${r.name}" [${r.brand ?? '∅'}] pkg=${r.package_size}/${r.package_unit} qty=${r.qty ?? '∅'} supers=${(r.super_slugs ?? []).join(',')}`,
         );
       }
     }

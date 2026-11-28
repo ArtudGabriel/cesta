@@ -211,38 +211,44 @@ const LECHE_VARIANT_PATTERNS = {
   enriq_vitaminas: /\bvitaminas?\b/i,
 };
 
-// Sprint 245d (RC3): grade priority XL > L > M > S. huevo_l antigo casava
-// `\bgrandes\b` que também aparece em "super grandes XL" → mesmo produto
-// ganhava huevo_l e huevo_xl, formando bucket distinto do grupo pure-L. Fix
-// aplicado em `variantCanon` via `huevoGrade(name)` priority (ver abaixo);
-// este dicionário só cobre eixos NÃO grade (cría + qty). Grade insere o
-// token aqui depois.
+// Sprint 245d-b (Boss VETO 2026-11-28 dry-run d · 3/7 grupos ovos misturaram
+// quantidade = 5.8% erro vs 5% limite). Mudanças:
+//  (1) Qty OBRIGATÓRIA na chave de huevos — name OR packageSize/UNIT fallback.
+//      Sem qty em nenhuma fonte = FORA. Exclui o grupo [huevo_l] misturando
+//      Hacendado 12 / Dia 18 / EUSKALOVO 120, e similares em [huevo_m] / [huevo_camperos].
+//  (2) Qty > 30 = caixa atacado (10 docenas / 120 un / 180 un) = FORA do piloto.
+//  (3) Mixed-grade `M/L` e `L/XL` ganham CLASSE PRÓPRIA (huevo_ml, huevo_lxl)
+//      e nunca mais caem em L ou M — regra criada do nit do Reviewer S245d.
+//
+// Cría/ecologicos continuam no loop Object.entries abaixo; grade + qty são
+// resolvidos pelos helpers huevoGrade() + huevoQty() em variantCanon.
 const HUEVO_VARIANT_PATTERNS = {
   huevo_camperos: /\bcamperos?\b/i,
   huevo_ecologicos: /\becologico/i,
   huevo_suelo: /\bsuelo\b/i,
   huevo_jaula: /\bjaula\b/i,
-  // Sprint 245d: aceita `uds`/`ud` além de `un`/`unidades` (Eroski/Hobea
-  // encode em "cartón 12 uds").
-  huevo_qty_6: /\b6\s*(?:un|uds?|unidades?)\b|\bmedia\s+docena\b/i,
-  huevo_qty_12: /\b12\s*(?:un|uds?|unidades?)\b|\bdocena\b/i,
-  huevo_qty_30: /\b30\s*(?:un|uds?|unidades?)\b/i,
 };
 
+// Threshold atacado: retail Spain observed max = 30 (uma caixa standard).
+// Qty > 30 → caixa wholesale ("10 docenas" / "120 un" / "180 un") — não
+// comparável com retail por preço-unidade.
+const HUEVO_QTY_WHOLESALE_THRESHOLD = 30;
+
+// Sprint 245d-b: priority array com MIXED grades ANTES das pure grades.
+// First match wins → "L/XL" vira huevo_lxl mesmo contendo XL+L substring;
+// "M/L" vira huevo_ml. Pures só pegam se não há slash. Tolerância:
+//   - "M/L", "L/XL", "M / L"
+//   - "medianos/grandes" (DIA), "grandes/extragrandes" (DIA)
+//   - Também cobre forma plural "medianos/grandes" com vírgula/espaço solto.
 const HUEVO_GRADE_PRIORITY = [
-  ['huevo_xl', /\bxl\b|\bsuper\s+grandes?\b/i],
-  ['huevo_l', /(?:^|[\s,])l(?=[\s,/]|$)|\bgrande(?!s)\b|\bgrandes\b/i],
-  ['huevo_m', /(?:^|[\s,])m(?=[\s,/]|$)|\bmedianos?\b/i],
-  ['huevo_s', /(?:^|[\s,])s(?=[\s,/]|$)|\bpequen[oa]s?\b/i],
+  ['huevo_lxl', /\bl\s*\/\s*xl\b|\bgrandes?\s*\/\s*extragrandes?\b|\bextragrandes?\s*l\s*\/\s*xl\b/i],
+  ['huevo_ml',  /\bm\s*\/\s*l\b|\bmedianos?\s*\/\s*grandes?\b/i],
+  ['huevo_xl',  /\bxl\b|\bsuper\s+grandes?\b|\bextragrandes?\b/i],
+  ['huevo_l',   /(?:^|[\s,])l(?=[\s,/]|$)|\bgrande(?!s)\b|\bgrandes\b/i],
+  ['huevo_m',   /(?:^|[\s,])m(?=[\s,/]|$)|\bmedianos?\b/i],
+  ['huevo_s',   /(?:^|[\s,])s(?=[\s,/]|$)|\bpequen[oa]s?\b/i],
 ];
 
-/**
- * Sprint 245d: grade ovo escolhe UM token por priority (XL > L > M > S).
- * Priority evita "Huevos super grandes XL" ganhar huevo_l + huevo_xl (RC3).
- * Mixed-grade explícito ("M/L", "medianos/grandes") retorna o maior; isso é
- * aproximação OK pro piloto (cross-super match prioritiza pure-grade matches;
- * mixed grade continua distinto se outro axis diferir).
- */
 function huevoGrade(name) {
   if (!name) return null;
   const norm = name
@@ -253,6 +259,60 @@ function huevoGrade(name) {
     if (re.test(norm)) return token;
   }
   return null;
+}
+
+/**
+ * Sprint 245d-b: resolve quantidade de ovos.
+ *   1. Nome: `\d+\s*(?:un|uds?|unidades?)`; "docena" = 12; "media docena" = 6;
+ *      "N docenas" plural = N*12 (box atacado — típicamente > 30).
+ *   2. Fallback DB: `packageUnit === 'UNIT'` + `packageSize` numérico.
+ *   3. Sem nome e sem DB → null (caller descarta produto do piloto).
+ *
+ * Retorno: inteiro ou null. `null` sinaliza qty ausente. Caller aplica
+ * threshold wholesale (ver HUEVO_QTY_WHOLESALE_THRESHOLD).
+ */
+export function huevoQty(name, packageSize = null, packageUnit = null) {
+  if (name && typeof name === 'string') {
+    const norm = name
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '');
+    if (/\bmedia\s+docena\b/.test(norm)) return 6;
+    const mPlural = norm.match(/\b(\d+)\s+docenas\b/);
+    if (mPlural) {
+      const n = parseInt(mPlural[1], 10);
+      if (Number.isFinite(n) && n > 0) return n * 12;
+    }
+    const mSingle = norm.match(/\b(\d+)\s+docena\b/);
+    if (mSingle) {
+      const n = parseInt(mSingle[1], 10);
+      if (Number.isFinite(n) && n > 0) return n * 12;
+    }
+    if (/\bdocena\b/.test(norm)) return 12;
+    // "un" / "uds" / "unid" / "unidad" / "unidades" (Spain) + "ud." (abrev).
+    const mUn = norm.match(/\b(\d+)\s*(?:un|uds?|unid|unidad|unidades?)\b/);
+    if (mUn) {
+      const n = parseInt(mUn[1], 10);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+  }
+  if (packageUnit && String(packageUnit).toUpperCase() === 'UNIT' && packageSize != null) {
+    const v = typeof packageSize === 'string' ? parseFloat(packageSize) : Number(packageSize);
+    if (Number.isFinite(v) && v >= 1) return Math.round(v);
+  }
+  return null;
+}
+
+/**
+ * Sprint 245d-b: retorna `true` se o produto é wholesale (acima do
+ * threshold de retail) OU se a qty não pôde ser resolvida de nenhuma fonte
+ * — em ambos os casos o caller deve descartar.
+ */
+export function huevoQtyRetailOrNull(name, packageSize = null, packageUnit = null) {
+  const q = huevoQty(name, packageSize, packageUnit);
+  if (q == null) return null;
+  if (q > HUEVO_QTY_WHOLESALE_THRESHOLD) return null;
+  return q;
 }
 
 const PAN_VARIANT_PATTERNS = {
@@ -276,7 +336,7 @@ function variantPatternsFor(typeKey) {
   return null;
 }
 
-export function variantCanon(name, typeKey = null) {
+export function variantCanon(name, typeKey = null, packageSize = null, packageUnit = null) {
   const tokens = new Set();
   // Tokens genéricos S235 (zero/golden/horno/men/mujer/etc.) sempre aplicam.
   for (const t of extractVariants(name)) tokens.add(t);
@@ -287,11 +347,15 @@ export function variantCanon(name, typeKey = null) {
       if (re.test(name)) tokens.add(key);
     }
   }
-  // Sprint 245d: huevos grade escolhe UM token por priority — insere após
-  // os axes cría/qty pra não conflitar.
+  // Sprint 245d: huevos grade escolhe UM token por priority.
+  // Sprint 245d-b: também insere huevo_qty_${N} (name OR DB fallback);
+  // ausência de qty / wholesale é tratada no caller (match-equivalent) que
+  // dropa o produto antes de bucketizar.
   if (name && typeKey === 'huevos') {
     const grade = huevoGrade(name);
     if (grade) tokens.add(grade);
+    const qty = huevoQtyRetailOrNull(name, packageSize, packageUnit);
+    if (qty != null) tokens.add(`huevo_qty_${qty}`);
   }
   return [...tokens].sort().join(',');
 }
@@ -299,7 +363,9 @@ export function variantCanon(name, typeKey = null) {
 /**
  * Chave composta de agrupamento: typeKey + sizeCanon + variantCanon.
  * Sprint 245c: variantCanon agora recebe typeKey pra scoped patterns.
+ * Sprint 245d-b: aceita packageSize/packageUnit opcionais pra huevos qty
+ * (name OR DB fallback na chave).
  */
-export function equivalentGroupKey(typeKey, size, name) {
-  return `${typeKey}|${sizeCanon(size)}|${variantCanon(name, typeKey)}`;
+export function equivalentGroupKey(typeKey, size, name, packageSize = null, packageUnit = null) {
+  return `${typeKey}|${sizeCanon(size)}|${variantCanon(name, typeKey, packageSize, packageUnit)}`;
 }

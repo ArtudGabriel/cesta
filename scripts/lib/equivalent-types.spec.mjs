@@ -20,6 +20,7 @@ import {
   variantCanon,
   equivalentGroupKey,
   canonicalSize,
+  huevoQty,
 } from './equivalent-types.mjs';
 import { parseSize } from './brand-normalize.mjs';
 
@@ -264,6 +265,62 @@ test('S245d: qty aceita "uds" (Eroski/Hobea) além de un/unidades', () => {
   assert.ok(v12.includes('huevo_qty_12'), `expected huevo_qty_12 in ${v12}`);
   const v6 = variantCanon('Huevo campero EROSKI Natur, cartón 6 uds', 'huevos');
   assert.ok(v6.includes('huevo_qty_6'), `expected huevo_qty_6 in ${v6}`);
+});
+
+console.log('\nhuevoQty + variantCanon — S245d-b (Boss VETO 2026-11-28)');
+test('S245d-b: huevoQty resolve nome primeiro, DB fallback', () => {
+  // Nome tem qty → ignora DB
+  assert.equal(huevoQty('Huevos grandes L Dia 18 unidades', 1, 'UNIT'), 18);
+  assert.equal(huevoQty('Huevo fresco L suelo EROSKI, cartón 1 docena', 1, 'UNIT'), 12);
+  // Sem qty no nome → DB fallback
+  assert.equal(huevoQty('Huevos grandes L', 12, 'UNIT'), 12);
+  assert.equal(huevoQty('Huevos medianos M', 12, 'UNIT'), 12);
+  // Nem nome nem DB → null
+  assert.equal(huevoQty('Huevos grandes L', null, null), null);
+  assert.equal(huevoQty('Huevos grandes L', 1, 'UNIT'), 1); // pkg=1 UNIT = 1 un
+  // Wholesale: 10 docenas = 120 (threshold caller aplica)
+  assert.equal(huevoQty('Huevo fresco L EUSKALOVO, caja 10 docenas', 1, 'UNIT'), 120);
+});
+test('S245d-b: variantCanon huevos inclui huevo_qty_${N} do nome OU DB', () => {
+  // Hacendado: sem qty no nome, DB pkg=12 UNIT → qty_12
+  const hacendado = variantCanon('Huevos grandes L', 'huevos', 12, 'UNIT');
+  assert.ok(hacendado.includes('huevo_qty_12'), `expected huevo_qty_12 in ${hacendado}`);
+  assert.ok(hacendado.includes('huevo_l'));
+  // Dia: qty_18 do nome
+  const dia = variantCanon('Huevos grandes L Dia 18 unidades', 'huevos', 1, 'UNIT');
+  assert.ok(dia.includes('huevo_qty_18'), `expected huevo_qty_18 in ${dia}`);
+  // Mesmo grade, qty diferente → variantKey diferente → groupKey diverge.
+  assert.notEqual(hacendado, dia);
+});
+test('S245d-b: variantCanon huevos SEM qty em nenhuma fonte OMITE huevo_qty_*', () => {
+  const v = variantCanon('Huevos', 'huevos', null, null);
+  assert.ok(!/huevo_qty_/.test(v), `no huevo_qty_ when qty indefined: ${v}`);
+});
+test('S245d-b: variantCanon huevos wholesale (>30) OMITE huevo_qty_* (caller descarta)', () => {
+  const v = variantCanon('Huevo fresco L EUSKALOVO, caja 10 docenas', 'huevos', 1, 'UNIT');
+  // 120 > threshold 30 → huevoQtyRetailOrNull retorna null → sem qty token
+  assert.ok(!/huevo_qty_/.test(v), `wholesale omits qty token: ${v}`);
+});
+test('S245d-b: "M/L" vira huevo_ml, NÃO huevo_m ou huevo_l (nit Reviewer VIRA REGRA)', () => {
+  const v = variantCanon('Huevos medianos/grandes M/L Dia 12 unidades', 'huevos');
+  assert.ok(v.includes('huevo_ml'), `expected huevo_ml in ${v}`);
+  assert.ok(!v.includes('huevo_m,') && !/^huevo_m$|,huevo_m$|,huevo_m,/.test(v), `no bare huevo_m in ${v}`);
+  assert.ok(!v.includes('huevo_l,') && !/^huevo_l$|,huevo_l$|,huevo_l,/.test(v), `no bare huevo_l in ${v}`);
+});
+test('S245d-b: "L/XL" vira huevo_lxl, NÃO huevo_l ou huevo_xl', () => {
+  const v = variantCanon('Huevos extragrandes L/XL de gallinas criadas en suelo Dia 6 unidades', 'huevos');
+  assert.ok(v.includes('huevo_lxl'), `expected huevo_lxl in ${v}`);
+  assert.ok(!/^huevo_xl$|,huevo_xl$|,huevo_xl,/.test(v), `no bare huevo_xl in ${v}`);
+  assert.ok(!/^huevo_l$|,huevo_l$|,huevo_l,/.test(v), `no bare huevo_l in ${v}`);
+});
+test('S245d-b: cross-super [huevo_camperos] 10uds vs 6uds DIVERGE (qty mandatory)', () => {
+  // Grupo (c) do Boss VETO: cartón 10 uds (Euskaber) + cartón 6 unid. (E. Natur)
+  // Ambos campero sem grade. Antes do fix formavam mesmo bucket; agora divergem via qty.
+  const euskaber = variantCanon('Huevo fresco campero EUSKO LABEL EUSKABER, cartón 10 uds', 'huevos', 1, 'UNIT');
+  const natur = variantCanon('Huevo campero EROSKI Natur, cartón 6 unid.', 'huevos', 1, 'UNIT');
+  assert.ok(euskaber.includes('huevo_qty_10'));
+  assert.ok(natur.includes('huevo_qty_6'));
+  assert.notEqual(euskaber, natur);
 });
 test('huevos camperos vs suelo vs ecologicos cría DISTINTA', () => {
   const camperos = variantCanon('Huevos camperos L Pazo de Vilane 12 un', 'huevos');

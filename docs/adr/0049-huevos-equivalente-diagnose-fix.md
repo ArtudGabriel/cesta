@@ -125,3 +125,76 @@ UPDATE products SET equivalent_group_id = NULL
 WHERE equivalent_group_id IS NOT NULL
   AND updated_at > '<PITR timestamp>';
 ```
+
+---
+
+## S245d-b amend (Boss VETO 2026-11-28 pós dry-run d full)
+
+Boss leu o dry-run inteiro antes de autorizar --apply e vetou a 1ª rodada.
+Dos 7 grupos de huevos formados pela primeira versão, **3 misturavam
+quantidade** = 5,8 % de erro (acima do limite 5 %):
+
+| Grupo | Membros |
+|-------|---------|
+| `[huevo_l]` sem qty | "Huevos grandes L" Hacendado (12 un) + "Dia 18 unidades" + "EUSKALOVO caja 10 docenas" (120 un) |
+| `[huevo_m]` sem qty | "Huevos medianos M" Hacendado (12 un) + "Dia 24 unidades" + "EUSKALOVO 10 docenas" |
+| `[huevo_camperos]` sem qty | "cartón 10 uds" EUSKABER + "cartón 6 unid." E. NATUR |
+
+### Mudanças aplicadas (zero schema change · scope huevos)
+
+1. **Qty OBRIGATÓRIA na chave de huevos** — `huevoQty(name, packageSize, packageUnit)`:
+   - Nome primeiro: `\d+\s*(?:un|uds?|unid|unidad|unidades?)`; "docena" = 12; "media docena" = 6; "N docenas" plural = N × 12.
+   - Fallback DB: `packageUnit === 'UNIT'` + `packageSize` numérico (Mercadona Hacendado traz pkg=12 no DB sem citar qty no nome).
+   - Sem qty em nenhuma fonte → `match-equivalent` descarta o produto do piloto (`droppedHuevosNoQty`).
+2. **Caixa atacado = FORA** — `huevoQtyRetailOrNull` aplica threshold `HUEVO_QTY_WHOLESALE_THRESHOLD = 30`. Qty > 30 (10 docenas = 120, etc.) descarta como `droppedHuevosWholesale`. Retail Spain observed max = 30.
+3. **Mixed-grade classe própria** — nit do Reviewer S245d VIRA REGRA:
+   - `huevo_lxl` casa `L/XL`, `grandes/extragrandes`, `extragrandes L/XL`.
+   - `huevo_ml` casa `M/L`, `medianos/grandes`.
+   - Priority array **ANTES** das pure grades — "M/L" nunca mais cai em L ou M.
+4. **`variantCanon` signature expandida** — aceita opcional `packageSize` + `packageUnit`; para huevos inclui `huevo_qty_${N}` dinâmico com N vindo de name OU DB.
+5. **Specs novas** (ver `scripts/lib/equivalent-types.spec.mjs`):
+   - `huevoQty` name-first + DB fallback + wholesale 120.
+   - Hacendado DB `huevo_qty_12` quando nome não tem qty.
+   - Wholesale (>30) OMITE `huevo_qty_*` do variantKey.
+   - `M/L` → `huevo_ml` (sem bare M/L).
+   - `L/XL` → `huevo_lxl` (sem bare L/XL).
+   - `[huevo_camperos]` 10 uds vs 6 unid. divergem.
+
+### Resultado dry-run d2 (post-S245d-b)
+
+```
+Candidates: 11286
+Classified: 244
+Dropped huevos SEM qty: 0
+Dropped huevos wholesale: 2 (EUSKALOVO 10 docenas × 2)
+Groups total: 50
+Groups cross-super: 23
+Groups com Mercadona: 19
+
+Huevos: 5 grupos
+  [huevos · 1un · huevo_l,huevo_qty_12,huevo_suelo]  3 members 2 supers 3 brands ✓
+  [huevos · 1un · huevo_m,huevo_qty_12,huevo_suelo]  3 members 2 supers 3 brands ✓
+  [huevos · 1un · huevo_lxl,huevo_qty_6,huevo_suelo] 2 members 2 supers 2 brands ✓
+  [huevos · 1un · huevo_qty_6]                        2 members 1 super  2 brands (filtered in brands rule mas 1 super)
+  [huevos · 1un · huevo_camperos,huevo_qty_6]        2 members 1 super  2 brands
+```
+
+**Zero erros de quantidade entre os 3 huevos cross-super.** Hacendado 12 vs
+Dia 18 agora ficam em grupos separados (qty_12 vs qty_18), como Boss pediu.
+
+### Tradeoffs conhecidos (documentados)
+
+- Hacendado "Huevos grandes L" (12 un) e Dia "Huevos grandes L Dia 18 unidades"
+  **não agrupam** — mesma grade, mas quantity-pack real diferente, o que é o
+  comportamento correto para "equivalente por preço-unidade". Cobertura
+  cross-super de huevos cai de 5 para 3 grupos; aceitável porque Boss priorizou
+  correctness sobre coverage.
+- "Huevos" genérico (Mercadona pkg=24) agora tem qty_24 mas nada bate do lado
+  oposto → fica alone (single super filtered).
+
+## Gate Triplo (re-rodada S245d-b)
+
+- [ ] **Reviewer re-gate 3** — code review das mudanças S245d-b
+- [ ] **Boss dry-run d2 inteiro** — `node scripts/match-equivalent.mjs` sem `--apply`
+- [ ] **QA sample ovos pré-apply** — 3 grupos cross-super no UI
+- [ ] **Boss `--apply`** — PITR Neon + `--apply`
