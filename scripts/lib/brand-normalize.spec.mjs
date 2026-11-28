@@ -12,6 +12,8 @@ import {
   extractBrand,
   parseSize,
   sizeMatch,
+  sizeMatchEff,
+  normalizeBrandForMatch,
   normalizeNameForMatch,
   extractVariants,
   variantMatch,
@@ -194,6 +196,124 @@ test('Sprint 244: kids/infantil/bebe discriminam público-alvo', () => {
   const va = extractVariants('Pasta dientes Oral-B Pro Expert 75ml');
   assert.equal(vk.has('kids'), true);
   assert.equal(variantMatch(vk, va), false);
+});
+
+console.log('\nvariant zero cafeina / sin cafeina — Sprint 248c-b Boss VETO 2026-11-28');
+test('"Refresco Coca-Cola zero azucar" (Mercadona) == "Coca-Cola zero azucar 12 x 330 ml" (DIA) — ambos zero sem cafeína', () => {
+  const vm = extractVariants('Refresco Coca-Cola zero azucar');
+  const vd = extractVariants('Coca-Cola zero azucar 12 x 330 ml');
+  assert.equal(vm.has('zero'), true);
+  assert.equal(vm.has('zero cafeina'), false);
+  assert.equal(vd.has('zero'), true);
+  assert.equal(vd.has('zero cafeina'), false);
+  assert.equal(variantMatch(vm, vd), true);
+});
+test('"Refresco Coca-Cola zero azucar zero cafeina" == "Coca-Cola zero zero 12 x 330 ml"', () => {
+  // DIA às vezes abrevia "zero zero" (zero cafeina sobre zero azucar).
+  // Boss Kickoff cita esse nome; tokens matching exige "zero cafeina" em
+  // ambos — DIA "zero zero" não tem literal "zero cafeina" então não
+  // bate. Test valida intenção: tokens EXATOS, não sinonímia.
+  const vm = extractVariants('Refresco Coca-Cola zero azucar zero cafeina');
+  const vd = extractVariants('Coca-Cola zero zero 12 x 330 ml');
+  assert.equal(vm.has('zero cafeina'), true);
+  assert.equal(vd.has('zero cafeina'), false);
+  assert.equal(variantMatch(vm, vd), false);
+});
+test('"Refresco Coca-Cola zero azucar" (Mercadona) ≠ "Refresco Coca-Cola zero azucar zero cafeina" (cluster 4 do dry-run c unia)', () => {
+  const vZero = extractVariants('Refresco Coca-Cola zero azucar');
+  const vZeroCaf = extractVariants('Refresco Coca-Cola zero azucar zero cafeina');
+  assert.equal(vZero.has('zero'), true);
+  assert.equal(vZero.has('zero cafeina'), false);
+  assert.equal(vZeroCaf.has('zero'), true);
+  assert.equal(vZeroCaf.has('zero cafeina'), true);
+  assert.equal(variantMatch(vZero, vZeroCaf), false);
+});
+test('"Coca-Cola zero azucar 12 x 330 ml" (DIA) ≠ "Coca-Cola zero azucar zero cafeina 12 x 330 ml" (DIA)', () => {
+  const vZero = extractVariants('Coca-Cola zero azucar 12 x 330 ml');
+  const vZeroCaf = extractVariants('Coca-Cola zero azucar zero cafeina 12 x 330 ml');
+  assert.equal(variantMatch(vZero, vZeroCaf), false);
+});
+test('"sin cafeina" / "zero cafeina" SEPARADOS (precedente S244 hombre vs men)', () => {
+  // Boss decision: tokens literais distintos — sinonímia não normalizada.
+  const vSin = extractVariants('Coca-Cola sin cafeina 2 L');
+  const vZero = extractVariants('Refresco Coca-Cola zero cafeina');
+  assert.equal(vSin.has('sin cafeina'), true);
+  assert.equal(vZero.has('zero cafeina'), true);
+  assert.equal(variantMatch(vSin, vZero), false);
+});
+test('"cafeína" acentuada normaliza (NFD strip)', () => {
+  const v = extractVariants('Refresco Coca-Cola zero cafeína');
+  assert.equal(v.has('zero cafeina'), true);
+});
+
+console.log('\nnormalizeBrandForMatch — Sprint 248c RC2 (Boss bug #11)');
+test('"COCA COLA" (LIDL · sem hífen) == "Coca-Cola" (DIA canônico)', () => {
+  const a = normalizeBrandForMatch('COCA COLA');
+  const b = normalizeBrandForMatch('Coca-Cola');
+  assert.equal(a, b);
+  assert.equal(a, 'cocacola');
+});
+test('"Coca Cola" (uma palavra) == "Coca-Cola"', () => {
+  assert.equal(
+    normalizeBrandForMatch('Coca Cola'),
+    normalizeBrandForMatch('Coca-Cola'),
+  );
+});
+test('"Dia Láctea" (com acento) == "dia lactea" (sem)', () => {
+  assert.equal(
+    normalizeBrandForMatch('Dia Láctea'),
+    normalizeBrandForMatch('dia lactea'),
+  );
+  assert.equal(normalizeBrandForMatch('Dia Láctea'), 'dialactea');
+});
+test('"Dia" vs "Dia Láctea" permanecem DIFERENTES', () => {
+  assert.notEqual(
+    normalizeBrandForMatch('Dia'),
+    normalizeBrandForMatch('Dia Láctea'),
+  );
+});
+test('null/empty → null', () => {
+  assert.equal(normalizeBrandForMatch(null), null);
+  assert.equal(normalizeBrandForMatch(''), null);
+  assert.equal(normalizeBrandForMatch('   '), null);
+});
+
+console.log('\nsizeMatchEff — Sprint 248c RC1 multipack total match');
+test('Mercadona pkg=3.96L (pack=1) == DIA "12 x 330 ml" (pack=12)', () => {
+  // Mercadona "Refresco Coca-Cola zero azúcar" pkg=3.96 LITER →
+  // sizeFromDb {value:3960, unit:'ml', pack:1}. DIA "Coca-Cola zero 12 x
+  // 330 ml" → parseSize {value:330, unit:'ml', pack:12}. Pré-fix falhava
+  // (value diff); pós-fix bate pelo total 3960 == 330*12.
+  const a = { name: 'Refresco Coca-Cola zero azúcar', packageSize: 3.96, packageUnit: 'LITER' };
+  const b = { name: 'Coca-Cola zero 12 x 330 ml', packageSize: 330, packageUnit: 'MILLILITER' };
+  assert.equal(sizeMatchEff(a, b), true);
+});
+test('Mercadona pkg=4L (pack=1) == DIA "2 x 2 L" (pack=2)', () => {
+  const a = { name: 'Refresco Coca-Cola', packageSize: 4, packageUnit: 'LITER' };
+  const b = { name: 'Coca-Cola 2 x 2 L', packageSize: 2, packageUnit: 'LITER' };
+  assert.equal(sizeMatchEff(a, b), true);
+});
+test('canonical same pack: "2 L" (pack=1) == "2 L" (pack=1) continua match', () => {
+  const a = { name: 'Coca-Cola 2 L', packageSize: 2, packageUnit: 'LITER' };
+  const b = { name: 'Pepsi 2 L', packageSize: 2, packageUnit: 'LITER' };
+  assert.equal(sizeMatchEff(a, b), true);
+});
+test('ambos pack>1 com counts diferentes NÃO casam (evita falso positivo)', () => {
+  // 2×500g (pack=2 value=500) == 4×250g (pack=4 value=250)? NÃO — scope
+  // estrito: apenas UM lado pack=1 permite total match.
+  const a = { name: 'Produto 2 x 500 g', packageSize: 500, packageUnit: 'GRAM' };
+  const b = { name: 'Produto 4 x 250 g', packageSize: 250, packageUnit: 'GRAM' };
+  assert.equal(sizeMatchEff(a, b), false);
+});
+test('units diferentes NÃO casam mesmo que total bata (ml != g)', () => {
+  const a = { name: 'A', packageSize: 1000, packageUnit: 'GRAM' };
+  const b = { name: 'B 10 x 100 ml', packageSize: 100, packageUnit: 'MILLILITER' };
+  assert.equal(sizeMatchEff(a, b), false);
+});
+test('size null em algum lado → false (regressão — pré-S248c)', () => {
+  const a = { name: 'sem size', packageSize: null, packageUnit: null };
+  const b = { name: 'Coca 2 L', packageSize: 2, packageUnit: 'LITER' };
+  assert.equal(sizeMatchEff(a, b), false);
 });
 
 console.log(`\n${pass} pass · ${fail} fail`);
