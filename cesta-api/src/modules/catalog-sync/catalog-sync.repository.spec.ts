@@ -116,3 +116,60 @@ describe('CatalogSyncRepository.linkSupermarketDuplicate (Sprint 228 G2)', () =>
     expect(call.where.ean).toBeNull();
   });
 });
+
+describe('CatalogSyncRepository.findProductBySourceListing (Sprint 252 ADR 0056)', () => {
+  let repo: CatalogSyncRepository;
+  let prisma: {
+    productPrice: { findUnique: jest.Mock };
+  };
+
+  beforeEach(() => {
+    prisma = {
+      productPrice: { findUnique: jest.fn() },
+    };
+    repo = new CatalogSyncRepository(prisma as unknown as PrismaService);
+  });
+
+  it('match por (supermarket, externalId) → retorna Product', async () => {
+    const product = { id: 'prod-1', deletedAt: null };
+    prisma.productPrice.findUnique.mockResolvedValueOnce({
+      deletedAt: null,
+      product,
+    });
+
+    const result = await repo.findProductBySourceListing('super-1', '27348');
+
+    expect(result).toEqual(product);
+    const call = prisma.productPrice.findUnique.mock.calls[0][0];
+    expect(call.where).toEqual({
+      supermarketId_externalId: {
+        supermarketId: 'super-1',
+        externalId: '27348',
+      },
+    });
+  });
+
+  it('listing sem match → null (não throw)', async () => {
+    prisma.productPrice.findUnique.mockResolvedValueOnce(null);
+    const result = await repo.findProductBySourceListing('super-1', 'novo-id');
+    expect(result).toBeNull();
+  });
+
+  it('listing soft-deleted → null (re-ingestiona como novo)', async () => {
+    prisma.productPrice.findUnique.mockResolvedValueOnce({
+      deletedAt: new Date(),
+      product: { id: 'prod-1', deletedAt: null },
+    });
+    const result = await repo.findProductBySourceListing('super-1', '27348');
+    expect(result).toBeNull();
+  });
+
+  it('product soft-deleted → null (orfão pré-S252 não retorna)', async () => {
+    prisma.productPrice.findUnique.mockResolvedValueOnce({
+      deletedAt: null,
+      product: { id: 'prod-1', deletedAt: new Date() },
+    });
+    const result = await repo.findProductBySourceListing('super-1', '27348');
+    expect(result).toBeNull();
+  });
+});

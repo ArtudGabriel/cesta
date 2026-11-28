@@ -32,7 +32,7 @@ import type {
   SupermarketAdapter,
 } from './adapters/supermarket-adapter.interface';
 import { resolveCategorySlug } from './utils/category-resolver';
-import { slugifyName } from './utils/slugify';
+import { slugifyProductIdentity } from './utils/slugify';
 
 export interface SyncResult {
   runId: string;
@@ -139,13 +139,15 @@ export class CatalogSyncService {
       for (const raw of raws) {
         stats.itemsProcessed += 1;
         try {
-          const matched = await this.matchProduct(raw);
+          const matched = await this.matchProduct(raw, supermarket.id);
           let product = matched.product;
           const resolvedSlug = resolveCategorySlug(raw.name, raw.categoryHint);
           const resolvedCategoryId = resolvedSlug
             ? categoryIdMap.get(resolvedSlug) ?? null
             : null;
-          const normalizedForRaw = slugifyName(`${raw.brand ?? ''} ${raw.name}`);
+          // Sprint 252 (ADR 0056): slug ganha packageSize+packageUnit pra
+          // distinguir variantes (fallback de `matchProduct` pós-externalId).
+          const normalizedForRaw = slugifyProductIdentity(raw);
           // Sprint 116: adapter oficial é fonte confiável → se o Product
           // não existe no catálogo, criamos em vez de só registrar candidato.
           // S115 revelou que 100% dos 4620 produtos da Mercadona viravam
@@ -197,6 +199,7 @@ export class CatalogSyncService {
             previousPrice: raw.previousPrice ?? null,
             onPromotion: raw.onPromotion,
             isAvailable: raw.isAvailable,
+            externalId: raw.externalId ?? null,
             source: 'official_api',
           });
 
@@ -307,14 +310,29 @@ export class CatalogSyncService {
 
   // Sprint 228 G2: retorno carrega flag viaEan pra sinalizar quando o
   // match veio do catálogo canônico (gate pra linkSupermarketDuplicate).
+  //
+  // Sprint 252 (ADR 0056): match por `(supermarket, externalId)` ANTES do
+  // slug. Mercadona/DIA/LIDL/Aldi/etc expõem N variantes com mesmo
+  // `brand + display_name` (auditoria: 268 colisões realizadas Mercadona,
+  // N máx 8 em "Refresco Coca-Cola"). Identidade por fonte evita
+  // colapso. Slug ganha `packageSize+packageUnit` como fallback pros
+  // crowdsourced e Products pré-S252 sem `external_id`.
   private async matchProduct(
     raw: RawProduct,
+    supermarketId: string,
   ): Promise<{ product: Product | null; viaEan: boolean }> {
     if (raw.ean) {
       const byEan = await this.repo.findProductByEan(raw.ean);
       if (byEan) return { product: byEan, viaEan: true };
     }
-    const normalized = slugifyName(`${raw.brand ?? ''} ${raw.name}`);
+    if (raw.externalId) {
+      const bySource = await this.repo.findProductBySourceListing(
+        supermarketId,
+        raw.externalId,
+      );
+      if (bySource) return { product: bySource, viaEan: false };
+    }
+    const normalized = slugifyProductIdentity(raw);
     const byName = await this.repo.findProductByNormalizedName(normalized);
     if (byName) return { product: byName, viaEan: false };
     return { product: null, viaEan: false };
