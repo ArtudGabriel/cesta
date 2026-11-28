@@ -143,3 +143,78 @@ WHERE canonical_product_id IS NOT NULL
 ```
 
 Scripts revertíveis via `git revert` dos commits S248c.
+
+---
+
+## S248c-b amend (Boss VETO 2026-11-28 pós dry-run c)
+
+Boss leu dry-run c inteiro — 5 clusters / 7 links formados, dos quais **1
+errado = 20 % vs limite 5 %**:
+
+- Cluster size=4 unindo `"Refresco Coca-Cola zero azúcar"` + `"...zero
+  cafeína"` Mercadona com os dois DIA 12×330 ml correspondentes. Produtos
+  zero regular (com cafeína) misturavam com zero zero-cafeína.
+
+Decisão Boss: **excluir** pares #3 e #4 do dry-run c (cross-sub-variant).
+
+### Mudança (mesmo PR #237)
+
+`VARIANT_TOKENS` em `scripts/lib/brand-normalize.mjs` ganha duas entradas
+OBRIGATÓRIAS:
+
+- `'zero cafeina'` (Mercadona usa `"zero cafeína"`).
+- `'sin cafeina'` (DIA/outros; já existia — mantido).
+
+Tokens ficam **separados** (precedente S244 ADR 0044: sinonímia não
+normalizada — `hombre` ≠ `men`, agora `zero cafeina` ≠ `sin cafeina`).
+Match exige mesmo literal em ambos lados. NFD strip de acento garante que
+`"cafeína"` normaliza pra `"cafeina"` e casa a regex.
+
+### Resultado dry-run d2 (post-S248c-b)
+
+```
+match-cluster --limit=15000 (full prod)
+
+Clusters N>=2: 6
+Duplicates a linkar: 6
+Avg cluster size: 2.00
+
+Histogram size → #clusters:
+  size=2: 6
+
+Cluster list (ALL size=2):
+  1. Refresco Coca-Cola (4000ml)             × Coca-Cola 2 x 2 L (2000ml×2)
+  2. Refresco Coca-Cola zero azúcar (3960ml) × Coca-Cola zero azúcar 12 x 330 ml (330ml×12)
+  3. Refresco Coca-Cola zero zero cafeína    × Coca-Cola zero azúcar zero cafeína 12 x 330 ml
+  4. Preparado lácteo Peques 3 (600ml)       × Peques 3 P (200ml×3)
+  5. Bebida Omega 3 Puleva desnatada (6000ml)× Leche desnatada omega 3 Puleva pack 6 x 1 L (1000ml×6)
+  6. Yogur sabor fresa Danone (480g)         × Yogur sabor fresa Danone 4 x 120 g (120g×4)
+```
+
+Cluster#2 (zero regular) e cluster#3 (zero zero-cafeína) agora SEPARADOS.
+Zero false positives. Erro = 0/6 = 0 % (vs limite 5 % Boss).
+
+### Specs novas (4 nomes exatos do dry-run c)
+
+Em `scripts/lib/brand-normalize.spec.mjs`:
+
+- `"Refresco Coca-Cola zero azucar"` × `"Coca-Cola zero azucar 12 x 330 ml"`
+  → ambos lados `{zero}` apenas → **match**.
+- `"Refresco Coca-Cola zero azucar zero cafeina"` × `"Coca-Cola zero zero
+  12 x 330 ml"` → lado Mercadona `{zero, zero cafeina}`, lado DIA
+  `{zero}` → **no match** (Boss intenção: tokens literais).
+- `"Refresco Coca-Cola zero azucar"` × `"...zero azucar zero cafeina"`
+  → `{zero}` × `{zero, zero cafeina}` → **no match** (quebra cluster=4).
+- `"Coca-Cola zero azucar"` × `"Coca-Cola zero azucar zero cafeina"` DIA
+  intra-super → **no match**.
+- `"sin cafeina"` × `"zero cafeina"` → tokens separados → no match.
+- NFD strip: `"zero cafeína"` acentuado → casa literal `"zero cafeina"`.
+
+Total brand-normalize: **52/52 pass** (6 novos cases S248c-b).
+
+## Protocolo re-rodada
+
+- [ ] **Reviewer re-gate 3** — mesmo PR #237 novo commit.
+- [ ] **Boss dry-run d2** — `node scripts/match-cluster.mjs --limit=15000`.
+- [ ] **QA spot-check** — 6 clusters no UI (preview branch).
+- [ ] **Boss `--apply`** — `node scripts/match-cluster.mjs --limit=15000 --apply` + PITR.

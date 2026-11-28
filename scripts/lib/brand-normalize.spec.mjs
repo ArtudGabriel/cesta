@@ -198,6 +198,54 @@ test('Sprint 244: kids/infantil/bebe discriminam público-alvo', () => {
   assert.equal(variantMatch(vk, va), false);
 });
 
+console.log('\nvariant zero cafeina / sin cafeina — Sprint 248c-b Boss VETO 2026-11-28');
+test('"Refresco Coca-Cola zero azucar" (Mercadona) == "Coca-Cola zero azucar 12 x 330 ml" (DIA) — ambos zero sem cafeína', () => {
+  const vm = extractVariants('Refresco Coca-Cola zero azucar');
+  const vd = extractVariants('Coca-Cola zero azucar 12 x 330 ml');
+  assert.equal(vm.has('zero'), true);
+  assert.equal(vm.has('zero cafeina'), false);
+  assert.equal(vd.has('zero'), true);
+  assert.equal(vd.has('zero cafeina'), false);
+  assert.equal(variantMatch(vm, vd), true);
+});
+test('"Refresco Coca-Cola zero azucar zero cafeina" == "Coca-Cola zero zero 12 x 330 ml"', () => {
+  // DIA às vezes abrevia "zero zero" (zero cafeina sobre zero azucar).
+  // Boss Kickoff cita esse nome; tokens matching exige "zero cafeina" em
+  // ambos — DIA "zero zero" não tem literal "zero cafeina" então não
+  // bate. Test valida intenção: tokens EXATOS, não sinonímia.
+  const vm = extractVariants('Refresco Coca-Cola zero azucar zero cafeina');
+  const vd = extractVariants('Coca-Cola zero zero 12 x 330 ml');
+  assert.equal(vm.has('zero cafeina'), true);
+  assert.equal(vd.has('zero cafeina'), false);
+  assert.equal(variantMatch(vm, vd), false);
+});
+test('"Refresco Coca-Cola zero azucar" (Mercadona) ≠ "Refresco Coca-Cola zero azucar zero cafeina" (cluster 4 do dry-run c unia)', () => {
+  const vZero = extractVariants('Refresco Coca-Cola zero azucar');
+  const vZeroCaf = extractVariants('Refresco Coca-Cola zero azucar zero cafeina');
+  assert.equal(vZero.has('zero'), true);
+  assert.equal(vZero.has('zero cafeina'), false);
+  assert.equal(vZeroCaf.has('zero'), true);
+  assert.equal(vZeroCaf.has('zero cafeina'), true);
+  assert.equal(variantMatch(vZero, vZeroCaf), false);
+});
+test('"Coca-Cola zero azucar 12 x 330 ml" (DIA) ≠ "Coca-Cola zero azucar zero cafeina 12 x 330 ml" (DIA)', () => {
+  const vZero = extractVariants('Coca-Cola zero azucar 12 x 330 ml');
+  const vZeroCaf = extractVariants('Coca-Cola zero azucar zero cafeina 12 x 330 ml');
+  assert.equal(variantMatch(vZero, vZeroCaf), false);
+});
+test('"sin cafeina" / "zero cafeina" SEPARADOS (precedente S244 hombre vs men)', () => {
+  // Boss decision: tokens literais distintos — sinonímia não normalizada.
+  const vSin = extractVariants('Coca-Cola sin cafeina 2 L');
+  const vZero = extractVariants('Refresco Coca-Cola zero cafeina');
+  assert.equal(vSin.has('sin cafeina'), true);
+  assert.equal(vZero.has('zero cafeina'), true);
+  assert.equal(variantMatch(vSin, vZero), false);
+});
+test('"cafeína" acentuada normaliza (NFD strip)', () => {
+  const v = extractVariants('Refresco Coca-Cola zero cafeína');
+  assert.equal(v.has('zero cafeina'), true);
+});
+
 console.log('\nnormalizeBrandForMatch — Sprint 248c RC2 (Boss bug #11)');
 test('"COCA COLA" (LIDL · sem hífen) == "Coca-Cola" (DIA canônico)', () => {
   const a = normalizeBrandForMatch('COCA COLA');

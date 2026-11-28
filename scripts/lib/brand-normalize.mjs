@@ -362,7 +362,14 @@ export const VARIANT_TOKENS = [
   // 'zero'/'sin cafeina' · causaria mismatch espúrio).
   // 'sin azucar' redundante com 'zero' · omitido pra evitar false mismatch.
   'zero', 'light', 'lite', 'original', 'classic', 'diet', 'max',
-  'sin cafeina',
+  // Sprint 248c-b (Boss VETO 2026-11-28): "zero cafeína" (Mercadona) e
+  // "sin cafeína" (DIA/outros) são variantes SEMPRE obrigatórias — sem
+  // discriminação explícita, Coca-Cola zero (regular) unia com Coca-Cola
+  // zero zero-cafeína (cluster size=4 falso positivo). Tokens ficam
+  // SEPARADOS (precedente S244 ADR 0044 "sinonímia não normalizada"):
+  // "zero cafeina" só casa literal "zero cafeina", "sin cafeina" só casa
+  // "sin cafeina". Normalização NFD strip acento antes da regex.
+  'zero cafeina', 'sin cafeina',
   'limon', 'naranja', 'cherry', 'lima',
   // Chocolate (Milka · Oreo · Lindt)
   'golden', 'avellana', 'avelana', 'almendra', 'amendoa', 'noisette',
