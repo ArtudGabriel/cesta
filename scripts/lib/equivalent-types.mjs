@@ -123,11 +123,18 @@ function classifyLeche(norm) {
   return null;
 }
 
+// Sprint 245d (Boss 2026-11-28 diagnose): Eroski/Hobea usam singular "Huevo"
+// no nome · Mercadona + Dia usam plural "Huevos" · classifier aceitava só
+// plural → todos ovos Eroski caíam fora do piloto (RC2).
+const HUEVOS_HEAD = /^huevo(s)?\b/;
+// Processados/novelty (cocido · hilado · revuelto · pasteurizad · chocolate)
+// são produtos distintos (preços-unidade incomparáveis com ovo fresco).
+// "cocido" apanha "Huevo cocido EROSKI" + "Huevos cocidos" Mercadona (RC extra).
+const HUEVOS_OUT = /\b(codorniz|pato|chocolate|cocid[oa]s?|hilad[oa]s?|revuelt[oa]s?|pasteurizad[oa]s?|liofilizad[oa]s?|batid[oa]s?|caserio|caseri[oa]s?)\b/;
+
 function classifyHuevos(norm) {
-  // Head noun check — "huevos" no começo.
-  if (!/^huevos\b/.test(norm)) return null;
-  // Codorniz/pato/chocolate FORA.
-  if (/\b(codorniz|pato|chocolate)\b/.test(norm)) return null;
+  if (!HUEVOS_HEAD.test(norm)) return null;
+  if (HUEVOS_OUT.test(norm)) return null;
   return 'huevos';
 }
 
@@ -204,19 +211,49 @@ const LECHE_VARIANT_PATTERNS = {
   enriq_vitaminas: /\bvitaminas?\b/i,
 };
 
+// Sprint 245d (RC3): grade priority XL > L > M > S. huevo_l antigo casava
+// `\bgrandes\b` que também aparece em "super grandes XL" → mesmo produto
+// ganhava huevo_l e huevo_xl, formando bucket distinto do grupo pure-L. Fix
+// aplicado em `variantCanon` via `huevoGrade(name)` priority (ver abaixo);
+// este dicionário só cobre eixos NÃO grade (cría + qty). Grade insere o
+// token aqui depois.
 const HUEVO_VARIANT_PATTERNS = {
-  huevo_xl: /\bxl\b|\bsuper\s+grandes?\b/i,
-  huevo_l: /(?:^|[\s,])l(?=[\s,]|$)|\bgrande(?!s)\b|\bgrandes\b/i,
-  huevo_m: /(?:^|[\s,])m(?=[\s,]|$)|\bmedianos?\b/i,
-  huevo_s: /(?:^|[\s,])s(?=[\s,]|$)|\bpequen[oa]s?\b/i,
   huevo_camperos: /\bcamperos?\b/i,
   huevo_ecologicos: /\becologico/i,
   huevo_suelo: /\bsuelo\b/i,
   huevo_jaula: /\bjaula\b/i,
-  huevo_qty_6: /\b6\s*(?:un|unidades?)\b|\bmedia\s+docena\b/i,
-  huevo_qty_12: /\b12\s*(?:un|unidades?)\b|\bdocena\b/i,
-  huevo_qty_30: /\b30\s*(?:un|unidades?)\b/i,
+  // Sprint 245d: aceita `uds`/`ud` além de `un`/`unidades` (Eroski/Hobea
+  // encode em "cartón 12 uds").
+  huevo_qty_6: /\b6\s*(?:un|uds?|unidades?)\b|\bmedia\s+docena\b/i,
+  huevo_qty_12: /\b12\s*(?:un|uds?|unidades?)\b|\bdocena\b/i,
+  huevo_qty_30: /\b30\s*(?:un|uds?|unidades?)\b/i,
 };
+
+const HUEVO_GRADE_PRIORITY = [
+  ['huevo_xl', /\bxl\b|\bsuper\s+grandes?\b/i],
+  ['huevo_l', /(?:^|[\s,])l(?=[\s,/]|$)|\bgrande(?!s)\b|\bgrandes\b/i],
+  ['huevo_m', /(?:^|[\s,])m(?=[\s,/]|$)|\bmedianos?\b/i],
+  ['huevo_s', /(?:^|[\s,])s(?=[\s,/]|$)|\bpequen[oa]s?\b/i],
+];
+
+/**
+ * Sprint 245d: grade ovo escolhe UM token por priority (XL > L > M > S).
+ * Priority evita "Huevos super grandes XL" ganhar huevo_l + huevo_xl (RC3).
+ * Mixed-grade explícito ("M/L", "medianos/grandes") retorna o maior; isso é
+ * aproximação OK pro piloto (cross-super match prioritiza pure-grade matches;
+ * mixed grade continua distinto se outro axis diferir).
+ */
+function huevoGrade(name) {
+  if (!name) return null;
+  const norm = name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '');
+  for (const [token, re] of HUEVO_GRADE_PRIORITY) {
+    if (re.test(norm)) return token;
+  }
+  return null;
+}
 
 const PAN_VARIANT_PATTERNS = {
   pan_blanco: /\bblanco\b/i,
@@ -249,6 +286,12 @@ export function variantCanon(name, typeKey = null) {
     for (const [key, re] of Object.entries(patterns)) {
       if (re.test(name)) tokens.add(key);
     }
+  }
+  // Sprint 245d: huevos grade escolhe UM token por priority — insere após
+  // os axes cría/qty pra não conflitar.
+  if (name && typeKey === 'huevos') {
+    const grade = huevoGrade(name);
+    if (grade) tokens.add(grade);
   }
   return [...tokens].sort().join(',');
 }

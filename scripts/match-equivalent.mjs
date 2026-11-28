@@ -116,18 +116,66 @@ async function fetchCandidates(prisma, limit) {
 // mesmo bucket porque `packageSize` difere.
 const HUEVO_CANONICAL_SIZE = { value: 1, unit: 'un', pack: 1 };
 
+/**
+ * Sprint 245d (Boss 2026-11-28 RC1): produtos private-label de Mercadona
+ * chegam com `brand=null` porque o nome não cita a marca (ex.: "Huevos
+ * grandes L", não "Huevos grandes L Hacendado"). O filtro de grupos exige
+ * ≥2 brands distintas → toda cross-super match Mercadona ↔ DIA caía fora
+ * porque o lado Mercadona tinha brand ∅.
+ *
+ * Fallback APENAS em `typeKey === 'huevos'` + brand null + 1 super: assume
+ * private label daquele super. Escopo restrito pra não contaminar outras
+ * categorias (ex.: Mercadona Coca-Cola já tem extractBrand catching "Coca-
+ * Cola" e passa; se não tivesse, não queremos virar Hacendado).
+ *
+ * Outros supers: DIA, Carrefour, Eroski, Froiz, Alcampo já setam `brand`
+ * campo explicito do DB (confirmado no dump). LIDL/Aldi private = Milbona/
+ * Lidl marca OEM — preenchido se precisar depois.
+ */
+const STORE_PRIVATE_LABEL = {
+  mercadona: 'Hacendado',
+  dia: 'Dia',
+  carrefour: 'Carrefour',
+  alcampo: 'Alcampo',
+  eroski: 'Eroski',
+  froiz: 'Froiz',
+  lidl: 'Milbona',
+  aldi: 'Milsani',
+};
+
+function inferPrivateLabel(brand, typeKey, superSlugs) {
+  if (brand) return brand;
+  if (typeKey !== 'huevos') return null;
+  if (!Array.isArray(superSlugs) || superSlugs.length !== 1) return null;
+  return STORE_PRIVATE_LABEL[superSlugs[0]] ?? null;
+}
+
 function bucketize(rows) {
   const buckets = new Map();
   let classified = 0;
   let droppedByType = 0;
   let droppedBySize = 0;
   for (const r of rows) {
-    const brand = r.brand ?? extractBrand(r.name);
-    const typeKey = classifyTypeKey(r.name, brand);
+    const extractedBrand = r.brand ?? extractBrand(r.name);
+    const typeKey = classifyTypeKey(r.name, extractedBrand);
     if (!typeKey) {
       droppedByType += 1;
       continue;
     }
+    // Sprint 245d (RC extra): huevos frescos têm packageUnit=UNIT no DB para
+    // todos os adapters observados (Mercadona · DIA · Eroski · Hobea). Ovos
+    // de chocolate / novidades (Kinder · "Hello Kitty") vêm em GRAM/KILOGRAM.
+    // Classifier head-noun passa ("Huevo Hello Kitty"), mas o unit do DB
+    // discrimina. Drop pra não contaminar grupos verdadeiros.
+    if (typeKey === 'huevos' && r.package_unit) {
+      const u = String(r.package_unit).toUpperCase();
+      if (u !== 'UNIT') {
+        droppedByType += 1;
+        continue;
+      }
+    }
+    // Sprint 245d (RC1): aplica private-label fallback scope huevos.
+    const brand = inferPrivateLabel(extractedBrand, typeKey, r.super_slugs) ?? extractedBrand;
     // Sprint 245c (Boss rule 3): ovos ignoram sizeCanon do DB — toda a
     // discriminação vai pro variantKey (qty + grade + cría).
     let size;

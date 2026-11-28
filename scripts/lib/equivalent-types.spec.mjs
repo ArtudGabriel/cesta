@@ -125,6 +125,21 @@ test('huevos codorniz/pato/chocolate FORA', () => {
   assert.equal(classifyTypeKey('Huevos de pato pack 6'), null);
   assert.equal(classifyTypeKey('Huevos de chocolate Hacendado 100g', 'Hacendado'), null);
 });
+test('S245d RC2: singular "Huevo" (Eroski/Hobea) OK', () => {
+  // Eroski + Hobea usam singular no nome; o head-noun aceitava só plural
+  // (RC2 do diagnose 2026-11-28). Ambos formam o piloto agora.
+  assert.equal(classifyTypeKey('Huevo L suelo HOBEA, cartón 12 uds', 'HOBEA'), 'huevos');
+  assert.equal(classifyTypeKey('Huevo campero EROSKI Natur, cartón 6 unid.', 'E. NATUR'), 'huevos');
+  assert.equal(classifyTypeKey('Huevo fresco M suelo EROSKI, cartón 1 docena', 'EROSKI'), 'huevos');
+});
+test('S245d: processados / preparados (cocido / hilado / revuelto / pasteurizado / caserío) FORA', () => {
+  assert.equal(classifyTypeKey('Huevos cocidos Hacendado', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Huevo cocido EROSKI, cartón 6 uds', 'EROSKI'), null);
+  assert.equal(classifyTypeKey('Huevo hilado', null), null);
+  // Caserío = certificação artesanal basca — queremos deixar fora do piloto
+  // (catalogo pequeno + grade ambíguo).
+  assert.equal(classifyTypeKey('Huevo de caserío EUSKO LABEL BASERRIKO EUSKABER', 'EUSKABER'), null);
+});
 
 console.log('\nclassifyTypeKey — aceite (Boss rule 1 head-noun)');
 test('aceite oliva VE / virgen / refinado SEPARADOS', () => {
@@ -226,6 +241,29 @@ test('huevos XL vs M vs L grade DISTINTOS', () => {
   assert.ok(m.includes('huevo_m'));
   assert.notEqual(xl, l);
   assert.notEqual(l, m);
+});
+test('S245d RC3: "Huevos super grandes XL" → huevo_xl ONLY, não huevo_l+huevo_xl', () => {
+  // A regex huevo_l antiga casava `\bgrandes\b` dentro de "super grandes"
+  // causando o produto Mercadona cair em bucket distinto do grupo pure-L
+  // (diagnose 2026-11-28 reportou "Huevos super grandes XL" com
+  // variant=huevo_l,huevo_xl). Priority grade escolhe UM token.
+  const v = variantCanon('Huevos super grandes XL', 'huevos');
+  assert.ok(v.includes('huevo_xl'), `expected huevo_xl in ${v}`);
+  assert.ok(!v.includes('huevo_l'), `expected NO huevo_l in ${v}`);
+});
+test('S245d RC3: variantKey estável para private-label Mercadona "Huevos grandes L"', () => {
+  // Regressão do bug — produto Mercadona sem size/qty no nome, só grade
+  // via letra isolada L. Deve cair em huevo_l puro (sem leaks).
+  const v = variantCanon('Huevos grandes L', 'huevos');
+  assert.ok(v.includes('huevo_l'));
+  assert.ok(!v.includes('huevo_xl'));
+  assert.ok(!v.includes('huevo_m'));
+});
+test('S245d: qty aceita "uds" (Eroski/Hobea) além de un/unidades', () => {
+  const v12 = variantCanon('Huevo L suelo HOBEA, cartón 12 uds', 'huevos');
+  assert.ok(v12.includes('huevo_qty_12'), `expected huevo_qty_12 in ${v12}`);
+  const v6 = variantCanon('Huevo campero EROSKI Natur, cartón 6 uds', 'huevos');
+  assert.ok(v6.includes('huevo_qty_6'), `expected huevo_qty_6 in ${v6}`);
 });
 test('huevos camperos vs suelo vs ecologicos cría DISTINTA', () => {
   const camperos = variantCanon('Huevos camperos L Pazo de Vilane 12 un', 'huevos');
