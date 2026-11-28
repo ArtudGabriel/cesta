@@ -7,10 +7,15 @@
 
 const mockRecognize = jest.fn();
 const mockTerminate = jest.fn();
+const mockSetParameters = jest.fn();
 const mockCreateWorker = jest.fn();
 
 jest.mock('tesseract.js', () => ({
   createWorker: (...args: unknown[]) => mockCreateWorker(...args),
+  PSM: {
+    SINGLE_COLUMN: '4',
+    SINGLE_BLOCK: '6',
+  },
 }));
 
 const sharpInstance = {
@@ -18,6 +23,9 @@ const sharpInstance = {
   grayscale: jest.fn().mockReturnThis(),
   normalize: jest.fn().mockReturnThis(),
   resize: jest.fn().mockReturnThis(),
+  linear: jest.fn().mockReturnThis(),
+  threshold: jest.fn().mockReturnThis(),
+  median: jest.fn().mockReturnThis(),
   metadata: jest.fn(),
   toBuffer: jest.fn(),
 };
@@ -34,11 +42,15 @@ describe('OcrService (Sprint 240 #14)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    delete process.env.OCR_PSM;
+    delete process.env.OCR_AGGRESSIVE_PREPROCESS;
     mockRecognize.mockResolvedValue({ data: { text: 'TICKET MERCADONA' } });
     mockTerminate.mockResolvedValue(undefined);
+    mockSetParameters.mockResolvedValue(undefined);
     mockCreateWorker.mockResolvedValue({
       recognize: mockRecognize,
       terminate: mockTerminate,
+      setParameters: mockSetParameters,
     });
     sharpInstance.metadata.mockResolvedValue({ width: 1800 });
     sharpInstance.toBuffer.mockResolvedValue(Buffer.from([0xde, 0xad]));
@@ -93,6 +105,7 @@ describe('OcrService (Sprint 240 #14)', () => {
       .mockResolvedValueOnce({
         recognize: mockRecognize,
         terminate: mockTerminate,
+        setParameters: mockSetParameters,
       });
     await expect(
       service.extractTextFromImage('/tmp/a.jpg'),
@@ -182,5 +195,100 @@ describe('OcrService (Sprint 240 #14)', () => {
     mockRecognize.mockResolvedValue({ data: {} });
     const result = await service.extractTextFromImage('/tmp/a.jpg');
     expect(result.text).toBe('');
+  });
+
+  describe('Sprint 250 OCR config (ADR 0053)', () => {
+    afterEach(() => {
+      delete process.env.OCR_PSM;
+      delete process.env.OCR_AGGRESSIVE_PREPROCESS;
+    });
+
+    it('PSM default 6 (SINGLE_BLOCK) aplicado via setParameters pós boot', async () => {
+      const s = new OcrService();
+      await s.extractTextFromImage('/tmp/a.jpg');
+      expect(mockSetParameters).toHaveBeenCalledWith({
+        tessedit_pageseg_mode: '6',
+      });
+      await s.onModuleDestroy();
+    });
+
+    it('PSM 4 via env OCR_PSM=4 aplicado (SINGLE_COLUMN)', async () => {
+      process.env.OCR_PSM = '4';
+      const s = new OcrService();
+      const r = await s.extractTextFromImage('/tmp/a.jpg');
+      expect(mockSetParameters).toHaveBeenCalledWith({
+        tessedit_pageseg_mode: '4',
+      });
+      expect(r.timings.psm).toBe(4);
+      await s.onModuleDestroy();
+    });
+
+    it('PSM env valor inválido cai no default 6', async () => {
+      process.env.OCR_PSM = '13';
+      const s = new OcrService();
+      const r = await s.extractTextFromImage('/tmp/a.jpg');
+      expect(r.timings.psm).toBe(6);
+      await s.onModuleDestroy();
+    });
+
+    it('aggressivePreprocess OFF (default) não chama linear/threshold/median', async () => {
+      const r = await service.extractTextFromImage('/tmp/a.jpg');
+      expect(sharpInstance.linear).not.toHaveBeenCalled();
+      expect(sharpInstance.threshold).not.toHaveBeenCalled();
+      expect(sharpInstance.median).not.toHaveBeenCalled();
+      expect(r.timings.aggressivePreprocess).toBe(false);
+      expect(r.timings.upscaled).toBe(false);
+    });
+
+    it('aggressivePreprocess ON via env chama linear+threshold+median na ordem', async () => {
+      process.env.OCR_AGGRESSIVE_PREPROCESS = '1';
+      const s = new OcrService();
+      const r = await s.extractTextFromImage('/tmp/a.jpg');
+      expect(sharpInstance.linear).toHaveBeenCalledWith(1.3, -40);
+      expect(sharpInstance.threshold).toHaveBeenCalledWith(170);
+      expect(sharpInstance.median).toHaveBeenCalledWith(1);
+      expect(r.timings.aggressivePreprocess).toBe(true);
+      await s.onModuleDestroy();
+    });
+
+    it('aggressivePreprocess via env OCR_AGGRESSIVE_PREPROCESS=1', async () => {
+      process.env.OCR_AGGRESSIVE_PREPROCESS = '1';
+      const s = new OcrService();
+      const r = await s.extractTextFromImage('/tmp/a.jpg');
+      expect(r.timings.aggressivePreprocess).toBe(true);
+      await s.onModuleDestroy();
+    });
+
+    it('aggressive + width < 1500 dispara upscale lanczos3', async () => {
+      process.env.OCR_AGGRESSIVE_PREPROCESS = '1';
+      sharpInstance.metadata.mockResolvedValue({ width: 1000 });
+      const s = new OcrService();
+      const r = await s.extractTextFromImage('/tmp/small.jpg');
+      expect(sharpInstance.resize).toHaveBeenCalledWith({
+        width: 1500,
+        kernel: 'lanczos3',
+      });
+      expect(r.timings.upscaled).toBe(true);
+      expect(r.timings.resized).toBe(false);
+      await s.onModuleDestroy();
+    });
+
+    it('aggressive OFF + width < 1500 NÃO faz upscale (preserva base)', async () => {
+      sharpInstance.metadata.mockResolvedValue({ width: 1000 });
+      const r = await service.extractTextFromImage('/tmp/small.jpg');
+      expect(sharpInstance.resize).not.toHaveBeenCalled();
+      expect(r.timings.upscaled).toBe(false);
+    });
+
+    it('width > 2000 sempre faz downscale (sem considerar aggressive)', async () => {
+      process.env.OCR_AGGRESSIVE_PREPROCESS = '1';
+      sharpInstance.metadata.mockResolvedValue({ width: 4000 });
+      const s = new OcrService();
+      const r = await s.extractTextFromImage('/tmp/big.jpg');
+      expect(sharpInstance.resize).toHaveBeenCalledWith({ width: 2000 });
+      expect(r.timings.resized).toBe(true);
+      expect(r.timings.upscaled).toBe(false);
+      await s.onModuleDestroy();
+    });
   });
 });
