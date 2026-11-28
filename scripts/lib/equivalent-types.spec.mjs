@@ -692,5 +692,66 @@ test('tomate frito 350g sin-azúcar vs casero → keys distintas', () => {
   assert.notEqual(sinAz, casero);
 });
 
+// ────────────────────────────────────────────────────────────
+// Sprint 251 (ADR 0055) — nits cleanup Reviewer gate 3 S249
+// ────────────────────────────────────────────────────────────
+
+console.log('\nS251 nit#1 — YOGUR_OUT regex dedup (coco+smarties)');
+test('yogur coco (sabor) ainda dropa pós dedup', () => {
+  assert.equal(classifyTypeKey('Yogur de coco Alpro 400 g', 'Alpro'), null);
+  assert.equal(classifyTypeKey('Yogur líquido piña y coco Hacendado 0% MG', 'Hacendado'), null);
+});
+test('yogur smarties ainda dropa pós dedup', () => {
+  assert.equal(classifyTypeKey('Yogur con Smarties Nestlé 2 x 128 g', 'Nestlé'), null);
+});
+
+console.log('\nS251 nit#2 — TOMATE_OUT remove tarrina|caja|bandeja');
+test('tomate frito Hacendado "bandeja" agora passa (era false negative)', () => {
+  // Hipotético prod: "Tomate frito Hacendado bandeja 350 g" devia entrar.
+  assert.equal(
+    classifyTypeKey('Tomate frito Hacendado bandeja 350 g', 'Hacendado'),
+    'tomate_frito',
+  );
+  assert.equal(
+    classifyTypeKey('Tomate frito Dia Vegecampo tarrina 450 g', 'Dia Vegecampo'),
+    'tomate_frito',
+  );
+  assert.equal(
+    classifyTypeKey('Tomate frito Solís caja 3 x 350 g', 'Solís'),
+    'tomate_frito',
+  );
+});
+test('tomate fruto fresco em bandeja continua FORA (coberto por cherry/astazulo/etc.)', () => {
+  // Cobertura via outros tokens OUT (cherry/astazulo/chocmato), não via bandeja.
+  assert.equal(classifyTypeKey('Tomate cherry EROSKI, bandeja 500 g', 'EROSKI'), null);
+  assert.equal(classifyTypeKey('Tomate ASTAZULO, bandeja 380 g', 'ASTAZULO'), null);
+  assert.equal(classifyTypeKey('Tomate chocmato bandeja 400 g', null), null);
+});
+test('tomate SEM "frito" em bandeja continua FORA (FRITO_REQUIRED guard)', () => {
+  assert.equal(classifyTypeKey('Tomate fresco bandeja 500 g', null), null);
+  assert.equal(classifyTypeKey('Tomate ensalada bandeja 500 g', null), null);
+});
+
+console.log('\nS251 nit#3 — classifyYogurNatural simplificação (remove 2ª validação)');
+test('yogur ligero SOZINHO (sem natural/griego/desnatado) → FORA pós S251', () => {
+  assert.equal(classifyTypeKey('Yogur ligero Hacendado', 'Hacendado'), null);
+});
+test('yogur natural + ligero combinado → dentro (natural match)', () => {
+  assert.equal(
+    classifyTypeKey('Yogur natural ligero Hacendado', 'Hacendado'),
+    'yogur_natural',
+  );
+});
+test('yogur griego ligero → dentro (griego match)', () => {
+  assert.equal(
+    classifyTypeKey('Yogur griego natural ligero Hacendado', 'Hacendado'),
+    'yogur_natural',
+  );
+});
+test('yogur 0% MG SOZINHO (sem natural/griego/desnatado/sin azúcar) → FORA', () => {
+  // "0% MG" é reduction marker, não qualifica plain natural isoladamente.
+  assert.equal(classifyTypeKey('Yogur 0% MG Hacendado', 'Hacendado'), null);
+});
+
 console.log(`\n${pass} pass · ${fail} fail`);
 process.exit(fail > 0 ? 1 : 0);
