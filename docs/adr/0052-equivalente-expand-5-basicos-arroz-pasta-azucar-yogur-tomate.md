@@ -160,6 +160,36 @@ Negativas / gaps:
 - [ ] **QA sample** — abrir 5 grupos S249 na UI /produto/[pid] prod (arroz basmati · pasta fideos · pasta penne · azucar blanco · arroz redondo) e confirmar que membros são realmente equivalentes.
 - [ ] **Boss `--apply`** — PITR Neon + apply (Manager fabricated-consent regra aplica: Boss executa, não Manager).
 
+## S249 Boss follow-up (2026-11-28 pós dry-run review)
+
+Boss revisou dry-run full prod (dump: `C:\Users\gabri\Dev\cesta-review-dry-s249.txt`):
+
+- **Aprovado:** 66 grupos / 223 membros / 35 cross-super / 31 Mercadona · erro 1.5% dentro limite 5%.
+- **Yogur + Tomate cross-super gap:** ACEITO (embalagem divergente ≠ equivalente de pote; comparação por preço/kg fica pra sprint futura).
+- **Nit aceitáveis que ficam:** "azúcar moreno de caña" vs "moreno de caña integral" junto · "spaghetti fino" vs "espagueti" bare.
+- **Fix mandatório pré gate 3:** `pasta_fideos` 500g junta cabello de ángel · cabellín · fino · entrefino · mediano · grueso — grossuras têm uso culinário diferente, não misturar.
+
+Fix aplicado em `PASTA_VARIANT_PATTERNS`:
+
+```javascript
+pasta_grossura_cabello: /\bcabello(\s+de\s+[aá]ngel)?\b/i,
+pasta_grossura_cabellin: /\bcabell[ií]n\b/i,
+pasta_grossura_fino: /\bfino\b/i,
+pasta_grossura_entrefino: /\bentrefino\b/i,
+pasta_grossura_mediano: /\bmediano\b/i,
+pasta_grossura_grueso: /\bgrueso\b/i,
+```
+
+Especs novos: cabello ≠ cabellín ≠ grueso ≠ mediano ≠ entrefino · grueso Hacendado + grueso Dia Al Diante = mesma key (cross-super preservado).
+
+**Resultado pós fix:**
+
+- Groups total: 66 (igual — 1 grupo largo virou 1 menor + singles filtram)
+- Cross-super (≥2): 35 (preservado)
+- Members: 223 → 218 (-5: cabello/cabellín/mediano/entrefino viram single-brand e caem do filtro)
+- Especs: 84 → **86 pass · 0 fail**
+- Side-effect: "Spaghetti fino Hacendado" separa de "Espagueti Dia Al Diante" bare — Boss OK (nit aceitável).
+
 ## Rollback
 
 ```sql

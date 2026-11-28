@@ -606,6 +606,24 @@ test('pasta espaguetis ≠ macarrones ≠ fusilli', () => {
   assert.notEqual(maca, fusi);
   assert.notEqual(espag, fusi);
 });
+test('S249 Boss follow-up: pasta fideos grossura separa cabello/grueso/mediano', () => {
+  const cabello = variantCanon('Fideo cabello de ángel Hacendado', 'pasta');
+  const cabellin = variantCanon('Fideo cabellín Dia Al Diante 500 g', 'pasta');
+  const grueso = variantCanon('Fideo grueso Hacendado', 'pasta');
+  const mediano = variantCanon('Fideo mediano Hacendado', 'pasta');
+  const entrefino = variantCanon('Fideo entrefino Dia Al Diante 500 g', 'pasta');
+  assert.notEqual(cabello, grueso);
+  assert.notEqual(cabello, cabellin);
+  assert.notEqual(grueso, mediano);
+  assert.notEqual(mediano, entrefino);
+  assert.ok(cabello.includes('pasta_grossura_cabello'), `got ${cabello}`);
+  assert.ok(grueso.includes('pasta_grossura_grueso'), `got ${grueso}`);
+});
+test('S249 Boss follow-up: pasta fideo grueso cross-brand mesma key', () => {
+  const hac = variantCanon('Fideo grueso Hacendado', 'pasta');
+  const dia = variantCanon('Fideo grueso Dia Al Diante 500 g', 'pasta');
+  assert.equal(hac, dia);
+});
 test('pasta integral separa de normal (singular + plural)', () => {
   const regular = variantCanon('Macarrones Dia Al Diante 500 g', 'pasta');
   const integralPl = variantCanon('Macarrones integrales Dia Al Diante 500 g', 'pasta');

@@ -472,6 +472,17 @@ const PASTA_VARIANT_PATTERNS = {
   pasta_rigatoni: /\brigatoni\b/i,
   pasta_integral: /\bintegral(es)?\b/i,
   pasta_sin_gluten: /\bsin\s+gluten\b/i,
+  // Sprint 249 Boss follow-up 2026-11-28 pós dry-run: fideos têm grossuras
+  // distintas (cabello de ángel · cabellín · fino · entrefino · mediano ·
+  // grueso) com uso culinário diferente; não misturar no mesmo bucket.
+  // Boss OK se aplicar também a spaghetti fino (vira separado de espagueti
+  // bare — nit aceitável).
+  pasta_grossura_cabello: /\bcabello(\s+de\s+[aá]ngel)?\b/i,
+  pasta_grossura_cabellin: /\bcabell[ií]n\b/i,
+  pasta_grossura_fino: /\bfino\b/i,
+  pasta_grossura_entrefino: /\bentrefino\b/i,
+  pasta_grossura_mediano: /\bmediano\b/i,
+  pasta_grossura_grueso: /\bgrueso\b/i,
 };
 
 const AZUCAR_VARIANT_PATTERNS = {
