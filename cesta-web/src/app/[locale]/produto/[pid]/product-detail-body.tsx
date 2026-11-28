@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { CreateAlertButton } from "@/features/alerts/components/create-alert-button";
 import { DietaryBadges } from "@/features/catalog/components/dietary-badges";
+import { EquivalentBlock } from "@/features/catalog/components/equivalent-block";
 import { NutriScoreBadge } from "@/features/catalog/components/nutri-score-badge";
 import { NutritionTable } from "@/features/catalog/components/nutrition-table";
 import { PackageInfoStrip } from "@/features/catalog/components/package-info-strip";
@@ -129,6 +130,7 @@ export function ProductDetailBody({ product }: { product: Product }) {
           )}
         </div>
         <PriceComparisonGrid prices={product.prices} />
+        <EquivalentBlock product={product} />
       </section>
 
       {user && (
