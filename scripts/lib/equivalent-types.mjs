@@ -152,6 +152,116 @@ function classifyPan(norm) {
 }
 
 // ────────────────────────────────────────────────────────────
+// Sprint 249 (ADR 0052) — expand piloto equivalente +5 cats:
+// arroz / pasta / azucar / yogur_natural / tomate_frito.
+// Padrão idêntico S245b/S245c: head-noun estrito · variante OBRIGATÓRIA
+// (sem ela FORA) · guards OUT explícitos para o ruído observado no
+// diagnose S249 (scripts/diagnose-s249-cats.mjs 2026-11-28 prod).
+// ────────────────────────────────────────────────────────────
+
+// Arroz — observed prod: basmati / bomba / integral / largo / redondo /
+// vaporizado / risotto. Boss spec cobre basmati/integral/jasmine/bomba/
+// largo; expandido pra redondo/vaporizado/risotto porque todos aparecem
+// em 2+ supers e descartá-los sacrifica cross-super coverage sem ganho.
+// FORA: pratos prontos, pré-cozido, ultracongelado, arroz con leche, ovos de
+// arroz (dulce), "con verduras"/"marisco"/"pescado"/"microondas"/"negro"/etc.
+const ARROZ_VARIANT_REQUIRED = /\b(basmati|bomba|integral|largo|redondo|vaporizado|risotto|jasmine|jazmin)\b/;
+const ARROZ_OUT =
+  /\b(cocido|con\s+leche|con\s+verduras|marisco|pescado|microondas|negro|marinera|tres\s+delicias|ultracongelad[oa]|setas|secreto|chili|infantil|salteado)\b/;
+
+function classifyArroz(norm) {
+  if (!/^arroz\b/.test(norm)) return null;
+  if (ARROZ_OUT.test(norm)) return null;
+  if (!ARROZ_VARIANT_REQUIRED.test(norm)) return null;
+  return 'arroz';
+}
+
+// Pasta — "pasta" é namespace enorme em prod (109 produtos, 27 são
+// dentifrício, +alguns pastas de almendra/sésamo/tahini e produtos de
+// limpeza "piedra blanca"). Head-noun aceita tipos italianos + "pasta"
+// prefixo. Guards OUT crucíais: "de dientes" (dentifrício), frutos secos
+// (almendra/sésamo/tahini), limpeza, pratos prontos (carbonara/boloñesa/
+// con pollo/al huevo/con setas/mac & cheese), fresco/ultracongelado.
+// Boss variante OBRIGATÓRIA: integral / sin-gluten / tipo (espaguetis/
+// macarrones/fideos/tallarines/penne/fusilli).
+const PASTA_HEAD =
+  /^(pasta|espagueti|espaguetis|spaghetti|macarron|macarrones|fideos?|tallarin|tallarines|penne|fusilli|rigatoni)\b/;
+const PASTA_VARIANT_REQUIRED =
+  /\b(integral(es)?|sin\s+gluten|espagueti|espaguetis|spaghetti|macarron|macarrones|fideos?|tallarin|tallarines|penne|fusilli|rigatoni)\b/;
+const PASTA_OUT =
+  /\b(dientes|dental|almendra|sesamo|tahini|piedra|multiusos|paste\s+scrub|scrub|limpiahogar|carbonara|bolo[nñ]esa|con\s+pollo|al\s+huevo|con\s+setas|mac\s*&\s*cheese|fresca|frescas|ultracongelad[oa]s?|infantil|yakisoba|yatekomo|ramen|sabor\s+pollo|sabor\s+picante|sabor\s+soja|instant[aá]ne[oa]s?|chocolate|estrellas|tiburones|bavette|oriental(?:es)?|vermicelli|fideos?\s+de\s+arroz)\b/;
+
+function classifyPasta(norm) {
+  if (!PASTA_HEAD.test(norm)) return null;
+  if (PASTA_OUT.test(norm)) return null;
+  if (!PASTA_VARIANT_REQUIRED.test(norm)) return null;
+  return 'pasta';
+}
+
+// Azucar — Boss variante OBRIGATÓRIA: blanca / morena / glass / stevia.
+// Observed prod: "blanco" (12 · 10 cross-super potential), "moreno" (7),
+// "glacé"/"glas" (2+1), "amarillo" (1 Sidul · raro), "vainillado" (1 aromat).
+// Head aceita com e sem acento. Guards OUT: amarillo (produto diferente),
+// vainillado (aromatizado), "en sobres"/"en terrones" (formatos específicos
+// não comparáveis por preço-unidade com refinado solto).
+const AZUCAR_HEAD = /^az[uú]car\b/;
+const AZUCAR_VARIANT_REQUIRED = /\b(blanco|blanca|moreno|morena|glas|glac[eé]|glass|stevia)\b/;
+const AZUCAR_OUT = /\b(amarillo|vainillado|vainillada|en\s+sobres|en\s+terrones|infantil|aromatizad)\b/;
+
+function classifyAzucar(norm) {
+  if (!AZUCAR_HEAD.test(norm)) return null;
+  if (AZUCAR_OUT.test(norm)) return null;
+  if (!AZUCAR_VARIANT_REQUIRED.test(norm)) return null;
+  return 'azucar';
+}
+
+// Yogur natural — Boss spec EXPLÍCITO: FORA sabores. Boss variante
+// OBRIGATÓRIA entre: sin-azúcar / desnatado / griego. Observed prod tem
+// massa gigante de sabores + "yogomix" + líquido-bebível + vegetal (soja/
+// almendra/avena) + "con frutas"/"con stracciatella"/"con fresa". Pelo
+// menos "natural" deve estar no nome, e qualquer sabor → FORA.
+const YOGUR_HEAD = /^yogur(t)?\b/;
+// Variante OBRIGATÓRIA: natural (plain) · griego · desnatado · sin azúcar.
+// Natural é necessário pra distinguir de "yogur con fresa" etc; mas griego
+// ligero / desnatado count como variantes (Boss spec permitiu griego).
+const YOGUR_VARIANT_REQUIRED =
+  /\b(natural|griego|griega|desnatado|desnatada|sin\s+az[uú]car|0%\s+az[uú]cares?|0%\s+mg|ligero|ligera)\b/;
+// OUT: sabores + formatos não comparáveis + leites vegetais + combos com fruta/doce.
+const YOGUR_OUT =
+  /\b(fresa|lim[oó]n|lima|mang[oa]|frutas?|fruto|frutas?\s+silvestres|melocot[oó]n|pi[nñ]a|coco|vainilla|chocolate|kit\s*kat|smarties|stracciatella|cereza|granola|galleta|pl[aá]tano|dulce\s+de\s+leche|carbonara|maracuya|sabor|yogomix|bolitas|disquitos|disco|smoothie|canela|manzana|yogurcito|l[ií]quid[oa]|bebible|bebida|soja|almendra|avena|coco|arroz|infantil|smarties|trozos|dulce|crujiente|cereales|frutos\s+rojos|caramelo|ver[sá]ti[cl]e)\b/;
+
+function classifyYogurNatural(norm) {
+  if (!YOGUR_HEAD.test(norm)) return null;
+  if (YOGUR_OUT.test(norm)) return null;
+  if (!YOGUR_VARIANT_REQUIRED.test(norm)) return null;
+  // Guard: "natural" é EXIGIDO explícito (não aceita apenas "ligero" sozinho).
+  // Exceção: nome contém "griego" + "natural" count. "Yogur natural al estilo
+  // griego" conta. Reject "Yogur ligero" sem "natural"/"griego"/"desnatado".
+  if (!/\b(natural|griego|griega|desnatado|desnatada|0%\s+az[uú]cares?|sin\s+az[uú]car)\b/.test(norm)) return null;
+  return 'yogur_natural';
+}
+
+// Tomate frito — Boss variante: clásico / con-cebolla / sin-azúcar / casero.
+// Nome DEVE conter "frito" explícito (sem, FORA — "tomate pera" fruto fresco,
+// "tomate doble concentrado" pasta concentrada, "tomate entero pelado"
+// conserva, "tomate para untar" etc).
+const TOMATE_HEAD = /^tomate\b/;
+const TOMATE_FRITO_REQUIRED = /\bfrito\b/;
+// Variante OBRIGATÓRIA: Boss listou 4. Clásico é default quando nenhum
+// adjetivo adicional (nome="Tomate frito <brand>"). Pra garantir variante
+// explícita, aceitamos a presença de "frito" como já suficiente pra classe
+// (default clásico) + modifiers opcionais no variantKey.
+const TOMATE_OUT =
+  /\b(cherry|canario|pera|rama|ensalada|monterosa|chocmato|astazulo|pa[ií]s\s+vasco|euskal|eusko|gaubea|barbaro|b[aá]rbaro|maravilla|mini|granel|concentrado|triturado|rallado|entero\s+pelado|untar|microondas|infantil|pelad[oa]s?|bandeja|al\s+peso|malla|caja|tarrina|picoteo)\b/;
+
+function classifyTomateFrito(norm) {
+  if (!TOMATE_HEAD.test(norm)) return null;
+  if (!TOMATE_FRITO_REQUIRED.test(norm)) return null;
+  if (TOMATE_OUT.test(norm)) return null;
+  return 'tomate_frito';
+}
+
+// ────────────────────────────────────────────────────────────
 // Public API
 // ────────────────────────────────────────────────────────────
 
@@ -170,7 +280,13 @@ export function classifyTypeKey(name, brand = null) {
     classifyAgua(norm) ??
     classifyHuevos(norm) ??
     classifyAceite(norm) ??
-    classifyPan(norm)
+    classifyPan(norm) ??
+    // Sprint 249 (ADR 0052) — expand +5 cats piloto.
+    classifyArroz(norm) ??
+    classifyPasta(norm) ??
+    classifyAzucar(norm) ??
+    classifyYogurNatural(norm) ??
+    classifyTomateFrito(norm)
   );
 }
 
@@ -327,12 +443,89 @@ const ACEITE_VARIANT_PATTERNS = {
   aceite_intenso: /\bintenso\b/i,
 };
 
+// Sprint 249 (ADR 0052) — variant patterns das 5 cats novas.
+// Discriminam DENTRO do mesmo typeKey (ex: "arroz basmati Hacendado"
+// vs "arroz integral Hacendado" formam buckets distintos). Padrão do
+// S245 Fieldname = `<cat>_<variant>` pra distinguir visual no dump.
+const ARROZ_VARIANT_PATTERNS = {
+  arroz_basmati: /\bbasmati\b/i,
+  arroz_bomba: /\bbomba\b/i,
+  arroz_integral: /\bintegral\b/i,
+  arroz_largo: /\blargo\b/i,
+  arroz_redondo: /\bredondo\b/i,
+  arroz_vaporizado: /\bvaporizado\b/i,
+  arroz_risotto: /\brisotto\b/i,
+  arroz_jasmine: /\bjasmine\b|\bjazm[ií]n\b/i,
+};
+
+// Pasta — formato DOMINA (espaguetis ≠ macarrones ≠ fideos). Diet mod
+// (integral / sin-gluten) é axis independente. First match wins pro
+// formato porque nomes misturam (ex: "pasta espagueti"). Loop all pra
+// diet pra permitir pasta_integral + pasta_espaguetis combinados.
+const PASTA_VARIANT_PATTERNS = {
+  pasta_espaguetis: /\b(espagueti|espaguetis|spaghetti)\b/i,
+  pasta_macarrones: /\b(macarron|macarrones)\b/i,
+  pasta_fideos: /\bfideos?\b/i,
+  pasta_tallarines: /\btallarin|tallarines\b/i,
+  pasta_penne: /\bpenne\b/i,
+  pasta_fusilli: /\bfusilli\b/i,
+  pasta_rigatoni: /\brigatoni\b/i,
+  pasta_integral: /\bintegral(es)?\b/i,
+  pasta_sin_gluten: /\bsin\s+gluten\b/i,
+  // Sprint 249 Boss follow-up 2026-11-28 pós dry-run: fideos têm grossuras
+  // distintas (cabello de ángel · cabellín · fino · entrefino · mediano ·
+  // grueso) com uso culinário diferente; não misturar no mesmo bucket.
+  // Boss OK se aplicar também a spaghetti fino (vira separado de espagueti
+  // bare — nit aceitável).
+  pasta_grossura_cabello: /\bcabello(\s+de\s+[aá]ngel)?\b/i,
+  pasta_grossura_cabellin: /\bcabell[ií]n\b/i,
+  pasta_grossura_fino: /\bfino\b/i,
+  pasta_grossura_entrefino: /\bentrefino\b/i,
+  pasta_grossura_mediano: /\bmediano\b/i,
+  pasta_grossura_grueso: /\bgrueso\b/i,
+};
+
+const AZUCAR_VARIANT_PATTERNS = {
+  azucar_blanco: /\b(blanco|blanca)\b/i,
+  azucar_moreno: /\b(moreno|morena)\b/i,
+  azucar_glas: /\b(glas|glac[eé]|glass)\b/i,
+  azucar_stevia: /\bstevia\b/i,
+};
+
+// Yogur natural — griego ≠ natural simples ≠ desnatado. "sin-azúcar" pode
+// combinar com griego ("yogur griego natural sin azúcar"). "Ligero" é um
+// axis separado (reduced fat).
+const YOGUR_VARIANT_PATTERNS = {
+  yogur_griego: /\b(griego|griega|al\s+estilo\s+griego|estilo\s+griego)\b/i,
+  yogur_desnatado: /\b(desnatado|desnatada)\b/i,
+  yogur_sin_azucar: /\b(sin\s+az[uú]car|0%\s+az[uú]cares?)\b/i,
+  yogur_ligero: /\b(ligero|ligera)\b/i,
+  yogur_mg_cero: /\b0%\s+mg\b/i,
+};
+
+// Tomate frito — clásico default; casero/sin-azúcar/con-aceite são axes
+// independentes. Boss listou 4, mas "con aceite" é observed muitas vezes
+// e discrimina bem.
+const TOMATE_VARIANT_PATTERNS = {
+  tomate_casero: /\b(casero|casera|receta\s+casera|estilo\s+casero|receta\s+artesana|receta\s+tradicional)\b/i,
+  tomate_sin_azucar: /\b(sin\s+az[uú]car|0%\s+az[uú]cares?)\b/i,
+  tomate_con_aceite: /\bcon\s+aceite(\s+de)?\s+oliva\b|\bcon\s+aceite\s+oliva\b/i,
+  tomate_con_cebolla: /\bcon\s+cebolla\b/i,
+  tomate_bio: /\bbio\b/i,
+};
+
 function variantPatternsFor(typeKey) {
   if (!typeKey) return null;
   if (typeKey.startsWith('leche-')) return LECHE_VARIANT_PATTERNS;
   if (typeKey === 'huevos') return HUEVO_VARIANT_PATTERNS;
   if (typeKey === 'pan-molde') return PAN_VARIANT_PATTERNS;
   if (typeKey.startsWith('aceite-')) return ACEITE_VARIANT_PATTERNS;
+  // Sprint 249 (ADR 0052)
+  if (typeKey === 'arroz') return ARROZ_VARIANT_PATTERNS;
+  if (typeKey === 'pasta') return PASTA_VARIANT_PATTERNS;
+  if (typeKey === 'azucar') return AZUCAR_VARIANT_PATTERNS;
+  if (typeKey === 'yogur_natural') return YOGUR_VARIANT_PATTERNS;
+  if (typeKey === 'tomate_frito') return TOMATE_VARIANT_PATTERNS;
   return null;
 }
 
