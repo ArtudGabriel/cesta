@@ -11,6 +11,9 @@ interface PersistPriceInput {
   onPromotion: boolean;
   isAvailable: boolean;
   source: string;
+  // Sprint 252 (ADR 0056): id nativo do adapter (Mercadona product.id,
+  // DIA sku, LIDL/Aldi id/URL). NULL permitido pra crowdsourced.
+  externalId: string | null;
 }
 
 @Injectable()
@@ -27,6 +30,34 @@ export class CatalogSyncRepository {
     return this.prisma.product.findFirst({
       where: { normalizedName: name, deletedAt: null },
     });
+  }
+
+  /**
+   * Sprint 252 (ADR 0056) — lookup determinístico por `(supermarket,
+   * externalId)`. Chamado antes do fallback por `normalizedName` em
+   * `matchProduct` pra evitar colisão quando múltiplas variantes
+   * compartilham o mesmo `brand + display_name`.
+   *
+   * Join `product_prices` → `products` via `@@unique([supermarketId,
+   * externalId])`. Skippa `ProductPrice.deletedAt NOT NULL`
+   * (soft-deleted = re-ingestionar como novo).
+   */
+  async findProductBySourceListing(
+    supermarketId: string,
+    externalId: string,
+  ): Promise<Product | null> {
+    const listing = await this.prisma.productPrice.findUnique({
+      where: {
+        supermarketId_externalId: { supermarketId, externalId },
+      },
+      select: {
+        deletedAt: true,
+        product: true,
+      },
+    });
+    if (!listing || listing.deletedAt) return null;
+    if (listing.product.deletedAt) return null;
+    return listing.product;
   }
 
   /**
@@ -205,6 +236,7 @@ export class CatalogSyncRepository {
         confidenceScore: new Prisma.Decimal(1.0),
         isStale: false,
         lastSyncedAt: new Date(),
+        externalId: input.externalId,
       },
       update: {
         previousPrice: existing
@@ -219,6 +251,7 @@ export class CatalogSyncRepository {
         confidenceScore: new Prisma.Decimal(1.0),
         isStale: false,
         lastSyncedAt: new Date(),
+        externalId: input.externalId,
       },
     });
 

@@ -242,17 +242,17 @@ model Product {
   // read path agregar por grupo em O(log n).
   equivalentGroupId String? @map("equivalent_group_id")
 
-  category     Category?          @relation(fields: [categoryId], references: [id])
-  canonical    Product?           @relation("ProductCanonical", fields: [canonicalProductId], references: [id])
-  duplicates   Product[]          @relation("ProductCanonical")
-  prices       ProductPrice[]
-  snapshots    PriceSnapshot[]
-  listItems    ShoppingListItem[]
-  reviews      Review[]
-  basketItems  FamilyBasketItem[]
-  receiptItems ReceiptItem[]
-  alerts       Alert[]
-  favorites    Favorite[]
+  category                Category?            @relation(fields: [categoryId], references: [id])
+  canonical               Product?             @relation("ProductCanonical", fields: [canonicalProductId], references: [id])
+  duplicates              Product[]            @relation("ProductCanonical")
+  prices                  ProductPrice[]
+  snapshots               PriceSnapshot[]
+  listItems               ShoppingListItem[]
+  reviews                 Review[]
+  basketItems             FamilyBasketItem[]
+  receiptItems            ReceiptItem[]
+  alerts                  Alert[]
+  favorites               Favorite[]
   matchReviewsAsDuplicate ProductMatchReview[] @relation("MatchReviewDuplicate")
   matchReviewsAsCanonical ProductMatchReview[] @relation("MatchReviewCanonical")
 
@@ -271,12 +271,12 @@ model Product {
 // entra aqui pra Boss/ops decidir. unique(duplicate,canonical) previne
 // re-enqueue; status pending|approved|rejected pra UI/CLI consumir.
 model ProductMatchReview {
-  id                 String   @id @default(cuid())
-  duplicateProductId String   @map("duplicate_product_id")
-  canonicalProductId String   @map("canonical_product_id")
-  similarityScore    Decimal  @map("similarity_score") @db.Decimal(4, 3)
-  status             String   @default("pending") // "pending"|"approved"|"rejected"
-  createdAt          DateTime @default(now()) @map("created_at")
+  id                 String    @id @default(cuid())
+  duplicateProductId String    @map("duplicate_product_id")
+  canonicalProductId String    @map("canonical_product_id")
+  similarityScore    Decimal   @map("similarity_score") @db.Decimal(4, 3)
+  status             String    @default("pending") // "pending"|"approved"|"rejected"
+  createdAt          DateTime  @default(now()) @map("created_at")
   reviewedAt         DateTime? @map("reviewed_at")
 
   duplicate Product @relation("MatchReviewDuplicate", fields: [duplicateProductId], references: [id], onDelete: Cascade)
@@ -320,11 +320,20 @@ model ProductPrice {
   // Rollback: UPDATE product_prices SET deleted_at = NULL.
   deletedAt       DateTime? @map("deleted_at")
 
+  // Sprint 252 (ADR 0056): id nativo do adapter (Mercadona product.id,
+  // DIA sku, LIDL/Aldi id/URL canônica). Chave determinística pra
+  // `matchProduct` evitar colisão quando múltiplas variantes compartilham
+  // o mesmo `brand + display_name` (ex: 8 "Refresco Coca-Cola" com sizes
+  // distintos). NULL permitido pra crowdsourced (price-correction
+  // receipts) — Postgres aceita múltiplos NULLs em UNIQUE.
+  externalId String? @map("external_id")
+
   product       Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
   supermarket   Supermarket        @relation(fields: [supermarketId], references: [id])
   discrepancies PriceDiscrepancy[]
 
   @@unique([productId, supermarketId])
+  @@unique([supermarketId, externalId])
   @@index([supermarketId, lastSyncedAt])
   @@index([onPromotion, isAvailable])
   @@index([deletedAt])

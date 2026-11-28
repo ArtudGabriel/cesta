@@ -24,7 +24,7 @@
 import { Prisma, PrismaClient, MeasureUnit } from '@prisma/client';
 import { MercadonaAdapter } from '../src/modules/catalog-sync/adapters/mercadona.adapter';
 import type { RawPackageUnit } from '../src/modules/catalog-sync/adapters/supermarket-adapter.interface';
-import { slugifyName } from '../src/modules/catalog-sync/utils/slugify';
+import { slugifyProductIdentity } from '../src/modules/catalog-sync/utils/slugify';
 
 function parseFlags() {
   const args = process.argv.slice(2);
@@ -85,7 +85,7 @@ async function main(): Promise<void> {
 
     for (const raw of sliced) {
       try {
-        const normalized = slugifyName(`${raw.brand ?? ''} ${raw.name}`);
+        const normalized = slugifyProductIdentity(raw);
 
         const existing = raw.ean
           ? await prisma.product.findFirst({
@@ -137,6 +137,7 @@ async function main(): Promise<void> {
             confidenceScore: new Prisma.Decimal(1.0),
             isStale: false,
             lastSyncedAt: new Date(),
+            externalId: raw.externalId ?? null,
           },
           update: {
             previousPrice: priceExisting
@@ -151,6 +152,7 @@ async function main(): Promise<void> {
             confidenceScore: new Prisma.Decimal(1.0),
             isStale: false,
             lastSyncedAt: new Date(),
+            externalId: raw.externalId ?? null,
           },
         });
 
