@@ -1,0 +1,28 @@
+# Cloudflare Worker — keep-alive para Render free tier.
+#
+# Por que Worker e não GitHub Actions: Actions throttla cron em repos privados
+# com baixa atividade (ver S236; gaps de horas mesmo com '*/10'). Worker Cron
+# Triggers rodam no infra da Cloudflare com SLA real de minutos.
+#
+# Custo: free tier (100k requests/dia), ~4320 invocações/mês neste cron.
+# Render free: 750h/mês cobre 24/7 (~720h) com folga.
+
+name = "cesta-keep-alive"
+main = "src/worker.js"
+compatibility_date = "2026-11-28"
+
+# Cron a cada 10min. Render spin-down acontece após 15min idle, então 10min
+# dá margem segura mesmo com um run atrasado.
+[triggers]
+crons = ["*/10 * * * *"]
+
+# Observability: logs ficam retidos para auditar o cron via `wrangler tail` ou
+# dashboard. Sem isso, logs expiram em segundos.
+[observability]
+enabled = true
+
+# Default env é produção; sem staging environment porque o alvo (Render prod)
+# é único e o Worker é stateless.
+[vars]
+HEALTH_URL = "https://cesta-gsvc.onrender.com/health"
+TIMEOUT_MS = "60000"

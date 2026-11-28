@@ -1,17 +1,11 @@
-name: Keep-Alive API
+name: Keep-Alive API (manual)
 
-# Render free tier spin-down após 15min idle. Cron de 10min mantém o dyno
-# quente pra usuários reais não pegarem cold start ~30s. Minutos consumidos:
-# ~360/mês (6/h * 24 * 30 * 5s run) — folga confortável no free 2000/mês.
-#
-# NOTE (S236): GitHub Actions throttla cron em private repos com baixa atividade;
-# runs reais ficam esparsos (gaps de horas) mesmo com '*/10'. Pra eliminar cold
-# start de verdade, usar backup externo (UptimeRobot/cron-job.org/Upstash QStash).
-# Fail soft: 5xx/timeout são logados mas não quebram CI (ruído > sinal nesse cron).
+# Cron removido em S246: keep-alive scheduled agora roda em Cloudflare Worker
+# (`infra/keep-alive-worker/`), que não sofre throttling de repo privado.
+# Ver ADR 0048 e S236. Este workflow fica como manual trigger para pingar
+# /health em emergência (ex.: dashboard CF inacessível, debug pontual).
 
 on:
-  schedule:
-    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 concurrency:
@@ -29,10 +23,6 @@ jobs:
           set -u
           URL="https://cesta-gsvc.onrender.com/health"
           echo "Pinging $URL"
-          # 60s connect+read para aguentar cold start (~30s) + slack.
-          # --retry re-tenta na primeira falha de rede.
-          # Sem --fail: respostas 4xx/5xx são logadas mas não quebram o job
-          # (fail soft · Render suspenso/5xx = sinal pro dashboard, não pro CI).
           HTTP_CODE=$(curl --show-error --silent \
                --max-time 60 \
                --retry 2 --retry-delay 10 --retry-connrefused \
