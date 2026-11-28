@@ -221,23 +221,23 @@ function classifyAzucar(norm) {
 // almendra/avena) + "con frutas"/"con stracciatella"/"con fresa". Pelo
 // menos "natural" deve estar no nome, e qualquer sabor → FORA.
 const YOGUR_HEAD = /^yogur(t)?\b/;
-// Variante OBRIGATÓRIA: natural (plain) · griego · desnatado · sin azúcar.
-// Natural é necessário pra distinguir de "yogur con fresa" etc; mas griego
-// ligero / desnatado count como variantes (Boss spec permitiu griego).
+// Sprint 251 (nit #3 Reviewer S249): VARIANT_REQUIRED simplificada — remove
+// `ligero|ligera|0% mg` porque sozinhos não qualificam como "natural plain"
+// (são reduction marker). "Yogur ligero Hacendado" FORA; "Yogur natural
+// ligero" dentro (natural match). Elimina 2ª validação redundante que
+// repetia o subset.
 const YOGUR_VARIANT_REQUIRED =
-  /\b(natural|griego|griega|desnatado|desnatada|sin\s+az[uú]car|0%\s+az[uú]cares?|0%\s+mg|ligero|ligera)\b/;
-// OUT: sabores + formatos não comparáveis + leites vegetais + combos com fruta/doce.
+  /\b(natural|griego|griega|desnatado|desnatada|sin\s+az[uú]car|0%\s+az[uú]cares?)\b/;
+// Sprint 251 (nit #1 Reviewer S249): dedup `coco` e `smarties` (apareciam 2x
+// cada). Ordem preservada; comportamento regex idêntico (ambas as ocorrências
+// casavam a mesma palavra).
 const YOGUR_OUT =
-  /\b(fresa|lim[oó]n|lima|mang[oa]|frutas?|fruto|frutas?\s+silvestres|melocot[oó]n|pi[nñ]a|coco|vainilla|chocolate|kit\s*kat|smarties|stracciatella|cereza|granola|galleta|pl[aá]tano|dulce\s+de\s+leche|carbonara|maracuya|sabor|yogomix|bolitas|disquitos|disco|smoothie|canela|manzana|yogurcito|l[ií]quid[oa]|bebible|bebida|soja|almendra|avena|coco|arroz|infantil|smarties|trozos|dulce|crujiente|cereales|frutos\s+rojos|caramelo|ver[sá]ti[cl]e)\b/;
+  /\b(fresa|lim[oó]n|lima|mang[oa]|frutas?|fruto|frutas?\s+silvestres|melocot[oó]n|pi[nñ]a|coco|vainilla|chocolate|kit\s*kat|smarties|stracciatella|cereza|granola|galleta|pl[aá]tano|dulce\s+de\s+leche|carbonara|maracuya|sabor|yogomix|bolitas|disquitos|disco|smoothie|canela|manzana|yogurcito|l[ií]quid[oa]|bebible|bebida|soja|almendra|avena|arroz|infantil|trozos|dulce|crujiente|cereales|frutos\s+rojos|caramelo|ver[sá]ti[cl]e)\b/;
 
 function classifyYogurNatural(norm) {
   if (!YOGUR_HEAD.test(norm)) return null;
   if (YOGUR_OUT.test(norm)) return null;
   if (!YOGUR_VARIANT_REQUIRED.test(norm)) return null;
-  // Guard: "natural" é EXIGIDO explícito (não aceita apenas "ligero" sozinho).
-  // Exceção: nome contém "griego" + "natural" count. "Yogur natural al estilo
-  // griego" conta. Reject "Yogur ligero" sem "natural"/"griego"/"desnatado".
-  if (!/\b(natural|griego|griega|desnatado|desnatada|0%\s+az[uú]cares?|sin\s+az[uú]car)\b/.test(norm)) return null;
   return 'yogur_natural';
 }
 
@@ -251,8 +251,17 @@ const TOMATE_FRITO_REQUIRED = /\bfrito\b/;
 // adjetivo adicional (nome="Tomate frito <brand>"). Pra garantir variante
 // explícita, aceitamos a presença de "frito" como já suficiente pra classe
 // (default clásico) + modifiers opcionais no variantKey.
+// Sprint 251 (nit #2 Reviewer S249): tokens `tarrina | caja | bandeja`
+// REMOVIDOS do guard. Eram sobre-amplos — dropariam "Tomate frito
+// Hacendado bandeja 350g" (produto legítimo). Como `TOMATE_FRITO_REQUIRED`
+// já exige "frito" no nome antes de aplicar o OUT, qualquer produto que
+// chega aqui JÁ é frito; formato de embalagem não deve discriminar.
+// Fruto fresco continua coberto via cherry/canario/pera/rama/ensalada/
+// monterosa/chocmato/astazulo/país vasco/euskal/eusko/gaubea/bárbaro/
+// maravilla/mini/granel/entero pelado + concentrado/triturado/rallado/
+// untar (conservas distintas).
 const TOMATE_OUT =
-  /\b(cherry|canario|pera|rama|ensalada|monterosa|chocmato|astazulo|pa[ií]s\s+vasco|euskal|eusko|gaubea|barbaro|b[aá]rbaro|maravilla|mini|granel|concentrado|triturado|rallado|entero\s+pelado|untar|microondas|infantil|pelad[oa]s?|bandeja|al\s+peso|malla|caja|tarrina|picoteo)\b/;
+  /\b(cherry|canario|pera|rama|ensalada|monterosa|chocmato|astazulo|pa[ií]s\s+vasco|euskal|eusko|gaubea|barbaro|b[aá]rbaro|maravilla|mini|granel|concentrado|triturado|rallado|entero\s+pelado|untar|microondas|infantil|pelad[oa]s?|al\s+peso|malla|picoteo)\b/;
 
 function classifyTomateFrito(norm) {
   if (!TOMATE_HEAD.test(norm)) return null;
