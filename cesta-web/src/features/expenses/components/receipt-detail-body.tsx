@@ -1,11 +1,12 @@
 "use client";
 
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { ArrowLeft, AlertTriangle, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { formatPrice } from "@/lib/utils";
 import type { Receipt } from "../types/expense.types";
+import { useReceipt } from "../hooks/use-expenses";
 import { ReceiptEditPanel } from "./receipt-edit-panel";
 import { RemoveReceiptButton } from "./remove-receipt-button";
 
@@ -13,9 +14,36 @@ interface ReceiptDetailBodyProps {
   receipt: Receipt;
 }
 
-export function ReceiptDetailBody({ receipt }: ReceiptDetailBodyProps) {
+/**
+ * Sprint 247 (#16 P1 QA iPhone WebKit prod 2026-11-28):
+ *
+ * Antes: page.tsx SSR carregava a nota uma vez via `fetchReceiptSSR`,
+ * renderizava este body com spinner "Procesando OCR…" e nunca re-fetchava.
+ * `useReceipt` já tinha `refetchInterval: 3000` enquanto status for
+ * pending/processing mas o hook nunca era montado (body consumia a prop
+ * estática do SSR). Usuário ficava 3-6 min vendo o spinner até dar reload
+ * manual.
+ *
+ * Fix: passa a usar `useReceipt(id)` com `initialData` vindo do SSR —
+ * hydrata sem flicker, o polling 3s do React Query cuida do refresh
+ * automático até o status virar `ready`/`failed`. Sem SSE: o pipeline de
+ * OCR é CPU-bound + roda em processo separado via BullMQ, e qualquer push
+ * real exigiria publisher Redis novo + endpoint `/receipts/:id/events`
+ * (ver ADR 0050 — reavaliar quando houver >1 processor instance).
+ */
+export function ReceiptDetailBody({ receipt: initialReceipt }: ReceiptDetailBodyProps) {
   const t = useTranslations("expenses.detail");
   const tNav = useTranslations("nav");
+  // Dá preferência ao dado live do hook (polling); initialData evita flash
+  // vazio no primeiro paint pós-SSR.
+  const { data } = useReceipt(initialReceipt.id, {
+    initialData: initialReceipt,
+  });
+  const receipt = data ?? initialReceipt;
+  const extractionIncomplete =
+    receipt.status === "ready" &&
+    receipt.total === null &&
+    receipt.items.length === 0;
 
   return (
     <main className="flex-1 pb-24">
@@ -41,6 +69,19 @@ export function ReceiptDetailBody({ receipt }: ReceiptDetailBodyProps) {
         ) : receipt.status === "failed" ? (
           <div className="rounded-card bg-coral/10 p-4 text-sm text-coral">
             {receipt.errorMessage ?? t("errorDefault")}
+          </div>
+        ) : extractionIncomplete ? (
+          // Sprint 247 AJUSTE Boss: usa tokens oficiais Cesta (amber do
+          // design system — ver cesta-identidade-visual.md: "Âmbar F59E0B
+          // = alertas / urgência moderada / destaque"). Pattern bg-amber/15
+          // + text-ink + accent icon text-amber bate políticas idiomáticas
+          // (policies/privacy, minha-cesta badges). Nunca Tailwind amber-N.
+          <div className="flex items-start gap-3 rounded-card bg-amber/15 p-4 text-sm text-ink shadow-card">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber" aria-hidden />
+            <div className="space-y-1">
+              <p className="font-semibold text-amber">{t("extractionIncompleteTitle")}</p>
+              <p>{t("extractionIncompleteBody")}</p>
+            </div>
           </div>
         ) : null}
 
