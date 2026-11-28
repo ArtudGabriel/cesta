@@ -108,33 +108,50 @@ Boss abriu S250b spike pra comparar 3 caminhos alternativos antes de fechar o fi
 **Prós:** $0 custo · zero infra nova · stack preservado · explica melhor onde falha (region visível).
 **Contras:** heurísticas layout quebram com template redesign do mercado · requer manutenção per-mercado · ganho marginal se root cause é qualidade imagem (não posição).
 
-## Tabela comparativa (preenchimento pendente — spike em curso)
+## Tabela comparativa (parcialmente preenchida — spike em curso)
 
 | Métrica | Caminho 1 PaddleOCR | Caminho 2 OCR.space free | Caminho 3 Tesseract crop |
 |---------|---------------------|--------------------------|--------------------------|
-| **Total certo %** (test set) | TBD spike | TBD spike | TBD spike |
-| **Date certa %** | TBD spike | TBD spike | TBD spike |
+| **Total certo %** (test set) | TBD spike | TBD spike (precisa API key) | **0/1 (0 %) · 1 ticket Froiz** |
+| **Date certa %** | TBD spike | TBD spike | **0/1 (0 %)** |
+| **Baseline Tesseract (S250)** | — | — | 0/1 · 0 % total |
 | **Custo $/mês prod** | $0 (Render free apertado) | $0 até 25k req/mês | $0 |
 | **RAM pico** | 400-600 MB (burst) | +0 MB | +0 MB |
-| **Latência p50** | 3-8 s | 1-3 s | 2-4 s |
+| **Latência p50** | 3-8 s | 1-3 s | **~2.8 s (medido Froiz)** |
 | **Cold start (free tier)** | +3-8 s spawn | +500 ms TLS | 0 ms |
-| **Esforço dev** | 3-5 dias | 1-2 dias | 2-3 dias |
+| **Esforço dev** | 3-5 dias | 1-2 dias | 2-3 dias calibragem layouts |
 | **Deploy change** | Docker + Python runtime | API key env var | nenhuma |
 | **PII compliance** | 100 % self-host | API vendor tem acesso | 100 % self-host |
 
+### Caminho 3 — data point empírico Froiz (2026-11-28 Dev local)
+
+```
+| ticket                | slug  | total got/exp   | date got/exp          | ms   |
+| froiz-2026-11-10.jpg  | froiz | 168.00/11.63 ✗  | ∅/2026-11-10 ✗         | 2836 |
+```
+
+**Diagnóstico:** o crop na região `{x: 0.4, y: 0.75, w: 0.6, h: 0.2}` capturou um preço aleatório (168.00) e o regex `PRICE_END_REGEX` do fallback escolheu o último match — **a região TOTAL do Froiz não está onde a heurística assumiu**. Hipóteses:
+
+1. A foto Froiz vem com rotação ou crop inicial diferente do assumido (TOTAL mais acima/abaixo).
+2. O TOTAL em Froiz não vem no quadrante bottom-right — pode estar em outro bloco.
+3. Preço 168.00 parece capturado de uma linha de item que ficou dentro da região (false positive do fallback).
+
+**Impacto na recomendação:** Caminho 3 **não pode ser recomendado só com heurística fixa**. Precisa calibragem per-mercado em múltiplos tickets antes de ser viável. Isso aumenta esforço dev (2-3 → 5+ dias) e maintenance recurring (cada rebrand quebra). Baixa a prioridade dele na recomendação.
+
 ## Recomendação preliminar (TBD pós spike)
 
-**Antes do spike real** (puramente research-based), a ordem sugerida é:
+**Atualizada pós data point empírico Caminho 3** (1 ticket Froiz · 0/1 total certo · pior que baseline):
 
-1. **Primeiro experimentar Caminho 3 (Tesseract crop)** — é o mais barato de testar (prototipa em `scripts/ocr-spike-crop.mjs` rodando contra os tickets QA sem mexer no cesta-api). Se bater DoD 80 % → fecha sem infra nova.
-2. **Se Caminho 3 ficar <70 %, testar Caminho 2 (OCR.space)** — Boss escala pro user criar conta grátis (25k/mês cobre MVP). Risco PII compartilhado precisa aviso user.
-3. **Caminho 1 (PaddleOCR) é último recurso** — complexidade e risco OOM Render não justificam se Caminhos 2/3 chegarem. Fica pra S251+ se escala do MVP exigir self-host total.
+1. **Caminho 2 (OCR.space API free)** vira prioridade — zero infra nova, accuracy esperada 70-85 % em receipts ES bate DoD 80 % com folga, free tier 25k/mês cobre MVP com ampla margem. Boss precisa autorizar user criar conta OCR.space (email only, sem billing). **Decisão (A) aberta.**
+2. **Caminho 3 (Tesseract crop) baixa pra 3ª opção** — heurística layout Froiz falhou no 1 ticket testado; precisa calibragem per-mercado em múltiplos tickets antes de ser viável. Esforço dev sobe de 2-3 → 5+ dias + maintenance recurring (rebrand mercado quebra). Fica como fallback barato se Caminho 2 for vetado.
+3. **Caminho 1 (PaddleOCR/docTR)** continua último recurso — complexidade Python+Node + risco OOM Render free + deploy image pesado não justificam enquanto Caminho 2 for viável. Fica pra S251+ se MVP escalar além de 25k/mês E Caminho 2 falhar em acurácia.
 
-A recomendação final sai quando:
+A recomendação final fecha quando:
 
 1. User fornecer 5-10 tickets adicionais (Boss pediu).
-2. Spike rodar as 3 opções no mesmo test set.
-3. Tabela preenchida.
+2. Caminho 2 rodar com `OCRSPACE_API_KEY` setada (user cadastra) — populate agregado total/date %.
+3. Opcionalmente Caminho 3 ganhar calibragem Froiz correta + re-rodar.
+4. Tabela empírica completa → Boss escolhe → S250c implementa.
 
 ## Entregas do spike (não-prod)
 
