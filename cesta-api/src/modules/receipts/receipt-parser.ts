@@ -34,10 +34,19 @@ const DATE_REGEX = /(\d{2})[\/\-.](\d{2})[\/\-.](\d{2,4})/;
 const QTY_REGEX = /^(\d{1,3}(?:[.,]\d+)?)\s*(?:x|X|\*)\s/;
 // TOTAL com OCR confusables (T0TAL · TGTAL · TOTAI) + variações de rodapé
 // espanhol: "TOTAL", "TOTAL A PAGAR", "IMPORTE TOTAL", "TOTAL FACTURA",
-// "TOTAL COMPRA". Negative lookahead `(?!idad)` evita casar "TOTALIDAD"
-// (usado em subtotais/soma parcial de IVA).
+// "TOTAL COMPRA".
+//
+// Sprint 247 AJUSTE Boss (2026-11-28 PR #234): regex original casava
+// SUBTOTAL porque "SUBTOTAL" contém "TOTAL" como sufixo e o regex não
+// tinha âncora. Lookbehind `(?<!sub)` bloqueia o match quando as 3
+// letras anteriores formam "sub" (case-insensitive via flag /i). Mantém
+// `(?!idad)` pra evitar "TOTALIDAD" (subtotal de IVA).
+//
+// Observação: a regex continua sem âncora de início de linha porque
+// `detectTotal` já itera line-by-line — ancorar com `^` deixaria de
+// captar "TOTAL... €" com prefixo whitespace que algumas notas trazem.
 const TOTAL_LINE =
-  /(?:t[o0g]tal|t[1i]tal|totai|importe\s+t[o0]tal)(?!idad)\b[^0-9]*?(\d{1,4}[.,]\d{2})/i;
+  /(?<!sub)(?:t[o0g]tal|t[1i]tal|totai|importe\s+t[o0]tal)(?!idad)\b[^0-9]*?(\d{1,4}[.,]\d{2})/i;
 
 export interface ParsedItem {
   rawText: string;

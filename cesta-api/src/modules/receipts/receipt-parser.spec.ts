@@ -82,6 +82,38 @@ describe('parseReceipt — Sprint 247 Froiz/Mercadona/DIA fixtures', () => {
     expect(parsed.total).toBe(1.20);
   });
 
+  it('S247 AJUSTE: SUBTOTAL NÃO vira TOTAL (bug prod Boss)', () => {
+    // Ticket real tem SUBTOTAL antes do TOTAL. Antes do fix, regex casava
+    // o `TOTAL` dentro de `SUBTOTAL` — se o scan last-first achasse o
+    // SUBTOTAL primeiro (ou se não houvesse TOTAL separado), total
+    // retornado era o subtotal (número errado na tela do user).
+    const raw = [
+      'MERCADONA',
+      '24/11/2026',
+      'Leche 1L                 1,09',
+      'Pan molde                1,45',
+      'SUBTOTAL                 2,54',
+      'IVA 4%                   0,10',
+      'TOTAL                    2,64',
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBe(2.64);
+  });
+
+  it('S247 AJUSTE: ticket só com SUBTOTAL (sem TOTAL final) → total null, não subtotal', () => {
+    // Edge case: OCR engoliu a última linha "TOTAL". Regex tinha
+    // tendência a capturar SUBTOTAL como fallback silencioso — agora
+    // retorna null explicitamente e UI mostra extraction-incomplete.
+    const raw = [
+      'MERCADONA',
+      '24/11/2026',
+      'Leche 1L                 1,09',
+      'SUBTOTAL                 1,09',
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBeNull();
+  });
+
   it('item com € trailing e ponto no fim ("1,99 €.") é capturado', () => {
     // Observado em Froiz: OCR adiciona ponto final em algumas linhas.
     const raw = [

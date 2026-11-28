@@ -71,14 +71,15 @@ export function ReceiptDetailBody({ receipt: initialReceipt }: ReceiptDetailBody
             {receipt.errorMessage ?? t("errorDefault")}
           </div>
         ) : extractionIncomplete ? (
-          // Sprint 247: OCR terminou (ready) mas não achou nada útil. Antes
-          // o usuário via o form vazio sem feedback — leitura: "o app
-          // quebrou". Agora mostramos o estado explicitamente e convidamos
-          // pra preencher manualmente (os campos do ReceiptEditPanel abaixo).
-          <div className="flex items-start gap-3 rounded-card bg-amber-50 p-4 text-sm text-amber-900 shadow-card">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" aria-hidden />
+          // Sprint 247 AJUSTE Boss: usa tokens oficiais Cesta (amber do
+          // design system — ver cesta-identidade-visual.md: "Âmbar F59E0B
+          // = alertas / urgência moderada / destaque"). Pattern bg-amber/15
+          // + text-ink + accent icon text-amber bate políticas idiomáticas
+          // (policies/privacy, minha-cesta badges). Nunca Tailwind amber-N.
+          <div className="flex items-start gap-3 rounded-card bg-amber/15 p-4 text-sm text-ink shadow-card">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber" aria-hidden />
             <div className="space-y-1">
-              <p className="font-semibold">{t("extractionIncompleteTitle")}</p>
+              <p className="font-semibold text-amber">{t("extractionIncompleteTitle")}</p>
               <p>{t("extractionIncompleteBody")}</p>
             </div>
           </div>
