@@ -12,6 +12,8 @@ import {
   extractBrand,
   parseSize,
   sizeMatch,
+  sizeMatchEff,
+  normalizeBrandForMatch,
   normalizeNameForMatch,
   extractVariants,
   variantMatch,
@@ -194,6 +196,76 @@ test('Sprint 244: kids/infantil/bebe discriminam público-alvo', () => {
   const va = extractVariants('Pasta dientes Oral-B Pro Expert 75ml');
   assert.equal(vk.has('kids'), true);
   assert.equal(variantMatch(vk, va), false);
+});
+
+console.log('\nnormalizeBrandForMatch — Sprint 248c RC2 (Boss bug #11)');
+test('"COCA COLA" (LIDL · sem hífen) == "Coca-Cola" (DIA canônico)', () => {
+  const a = normalizeBrandForMatch('COCA COLA');
+  const b = normalizeBrandForMatch('Coca-Cola');
+  assert.equal(a, b);
+  assert.equal(a, 'cocacola');
+});
+test('"Coca Cola" (uma palavra) == "Coca-Cola"', () => {
+  assert.equal(
+    normalizeBrandForMatch('Coca Cola'),
+    normalizeBrandForMatch('Coca-Cola'),
+  );
+});
+test('"Dia Láctea" (com acento) == "dia lactea" (sem)', () => {
+  assert.equal(
+    normalizeBrandForMatch('Dia Láctea'),
+    normalizeBrandForMatch('dia lactea'),
+  );
+  assert.equal(normalizeBrandForMatch('Dia Láctea'), 'dialactea');
+});
+test('"Dia" vs "Dia Láctea" permanecem DIFERENTES', () => {
+  assert.notEqual(
+    normalizeBrandForMatch('Dia'),
+    normalizeBrandForMatch('Dia Láctea'),
+  );
+});
+test('null/empty → null', () => {
+  assert.equal(normalizeBrandForMatch(null), null);
+  assert.equal(normalizeBrandForMatch(''), null);
+  assert.equal(normalizeBrandForMatch('   '), null);
+});
+
+console.log('\nsizeMatchEff — Sprint 248c RC1 multipack total match');
+test('Mercadona pkg=3.96L (pack=1) == DIA "12 x 330 ml" (pack=12)', () => {
+  // Mercadona "Refresco Coca-Cola zero azúcar" pkg=3.96 LITER →
+  // sizeFromDb {value:3960, unit:'ml', pack:1}. DIA "Coca-Cola zero 12 x
+  // 330 ml" → parseSize {value:330, unit:'ml', pack:12}. Pré-fix falhava
+  // (value diff); pós-fix bate pelo total 3960 == 330*12.
+  const a = { name: 'Refresco Coca-Cola zero azúcar', packageSize: 3.96, packageUnit: 'LITER' };
+  const b = { name: 'Coca-Cola zero 12 x 330 ml', packageSize: 330, packageUnit: 'MILLILITER' };
+  assert.equal(sizeMatchEff(a, b), true);
+});
+test('Mercadona pkg=4L (pack=1) == DIA "2 x 2 L" (pack=2)', () => {
+  const a = { name: 'Refresco Coca-Cola', packageSize: 4, packageUnit: 'LITER' };
+  const b = { name: 'Coca-Cola 2 x 2 L', packageSize: 2, packageUnit: 'LITER' };
+  assert.equal(sizeMatchEff(a, b), true);
+});
+test('canonical same pack: "2 L" (pack=1) == "2 L" (pack=1) continua match', () => {
+  const a = { name: 'Coca-Cola 2 L', packageSize: 2, packageUnit: 'LITER' };
+  const b = { name: 'Pepsi 2 L', packageSize: 2, packageUnit: 'LITER' };
+  assert.equal(sizeMatchEff(a, b), true);
+});
+test('ambos pack>1 com counts diferentes NÃO casam (evita falso positivo)', () => {
+  // 2×500g (pack=2 value=500) == 4×250g (pack=4 value=250)? NÃO — scope
+  // estrito: apenas UM lado pack=1 permite total match.
+  const a = { name: 'Produto 2 x 500 g', packageSize: 500, packageUnit: 'GRAM' };
+  const b = { name: 'Produto 4 x 250 g', packageSize: 250, packageUnit: 'GRAM' };
+  assert.equal(sizeMatchEff(a, b), false);
+});
+test('units diferentes NÃO casam mesmo que total bata (ml != g)', () => {
+  const a = { name: 'A', packageSize: 1000, packageUnit: 'GRAM' };
+  const b = { name: 'B 10 x 100 ml', packageSize: 100, packageUnit: 'MILLILITER' };
+  assert.equal(sizeMatchEff(a, b), false);
+});
+test('size null em algum lado → false (regressão — pré-S248c)', () => {
+  const a = { name: 'sem size', packageSize: null, packageUnit: null };
+  const b = { name: 'Coca 2 L', packageSize: 2, packageUnit: 'LITER' };
+  assert.equal(sizeMatchEff(a, b), false);
 });
 
 console.log(`\n${pass} pass · ${fail} fail`);

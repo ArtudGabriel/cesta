@@ -155,6 +155,34 @@ export function extractBrand(text) {
   return null;
 }
 
+/**
+ * Sprint 248c (Boss bug #11 2026-11-28 RC2): adapters estocam brand sem
+ * normalização consistente — LIDL salva "COCA COLA" (sem hifen, maiúsculas),
+ * DIA salva "Coca-Cola" (hifen, title-case), Mercadona tipicamente sem
+ * brand no DB (fica pro extractBrand do nome). Comparação com `toLowerCase()`
+ * sozinho não resolve: "coca cola" !== "coca-cola".
+ *
+ * `normalizeBrandForMatch` canonicaliza antes do compare:
+ *  - lowercase
+ *  - strip diacritics (NFD + combining marks)
+ *  - colapsa hyphens + whitespace em sequência vazia
+ *
+ * "Coca-Cola" → "cocacola"
+ * "COCA COLA" → "cocacola"
+ * "Coca Cola" → "cocacola"
+ * "Dia Láctea" → "dialactea"
+ * null/'' → null (não comparável).
+ */
+export function normalizeBrandForMatch(brand) {
+  if (!brand || typeof brand !== 'string') return null;
+  const normalized = brand
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[-\s]+/g, '');
+  return normalized === '' ? null : normalized;
+}
+
 // ────────────────────────────────────────────────────────────
 // (c) Size parser — expandido pra multi-pack
 // ────────────────────────────────────────────────────────────
@@ -296,7 +324,20 @@ export function sizeMatchEff(a, b) {
   const sa = effectiveSize(a.name, a.packageSize, a.packageUnit);
   const sb = effectiveSize(b.name, b.packageSize, b.packageUnit);
   if (!sa || !sb) return false;
-  return sa.unit === sb.unit && sa.value === sb.value && sa.pack === sb.pack;
+  if (sa.unit !== sb.unit) return false;
+  // Caso canônico: mesmo value + pack.
+  if (sa.value === sb.value && sa.pack === sb.pack) return true;
+  // Sprint 248c (Boss 2026-11-28 bug #11): lado sem count (pack=1) pode
+  // ser um multipack cujo DB guarda volume total (ex.: Mercadona
+  // "Refresco Coca-Cola zero" pkg=3.96L = 12×330ml). Casa quando o lado
+  // pack=1 representa exatamente value*pack do lado multi-pack.
+  //
+  // Escopo estrito: UMA das pontas precisa ter pack=1 (não permite
+  // "2×500g" casar com "4×250g" — count conhecido em ambos lados exige
+  // igualdade literal pra evitar falso positivo).
+  if (sa.pack === 1 && sb.pack > 1 && sa.value === sb.value * sb.pack) return true;
+  if (sb.pack === 1 && sa.pack > 1 && sb.value === sa.value * sa.pack) return true;
+  return false;
 }
 
 // ────────────────────────────────────────────────────────────

@@ -37,6 +37,7 @@ import {
   parseSize,
   sizeMatchEff,
   effectiveSize,
+  normalizeBrandForMatch,
   normalizeNameForMatch,
   extractVariants,
   variantMatch,
@@ -244,13 +245,20 @@ async function main() {
     console.log(`SQL pairs: ${rawPairs.length}`);
 
     // Fase 2: brand match com extração dicionário.
-    console.log('[2/5] JS brand filter (dicionário extractBrand pra NULLs)...');
+    //
+    // Sprint 248c (Boss bug #11 RC2 2026-11-28): comparação antiga via
+    // `toLowerCase()` deixava passar diferenças de hifen/espaço entre
+    // adapters ("COCA COLA" LIDL vs "Coca-Cola" DIA). `normalizeBrandForMatch`
+    // colapsa separadores + remove diacríticos antes do compare.
+    console.log('[2/5] JS brand filter (dicionário extractBrand pra NULLs · normalize separador)...');
     const brandPairs = [];
     for (const p of rawPairs) {
       const ba = p.a_brand ?? extractBrand(p.a_name);
       const bb = p.b_brand ?? extractBrand(p.b_name);
       if (!ba || !bb) continue;
-      if (ba.toLowerCase() !== bb.toLowerCase()) continue;
+      const na = normalizeBrandForMatch(ba);
+      const nb = normalizeBrandForMatch(bb);
+      if (!na || !nb || na !== nb) continue;
       brandPairs.push({ ...p, a_brand_eff: ba, b_brand_eff: bb });
     }
     console.log(`Brand match: ${brandPairs.length}`);
@@ -294,12 +302,24 @@ async function main() {
     }
 
     // Fase 4: token Jaccard sobre nome normalizado.
-    console.log('[4/6] JS token Jaccard (normalizeNameForMatch · Jaccard >= tokenMin)...');
+    //
+    // Sprint 248c (Boss bug #11 RC3 2026-11-28): `normalizeNameForMatch`
+    // strip brand+size+generic deixa "Coca-Cola 2 L" com norm = "" vazio.
+    // Comparar "" vs "" via `tokenJaccard` retornava 0 (Set.size=0 early
+    // return) — pair com brand+size+variant OK morria no gate token.
+    //
+    // Fix: quando AMBOS os lados normalizam pra string vazia, o nome
+    // completo era só brand+size+variante — todos já checados nas fases
+    // anteriores. Trata como match idêntico (Jaccard = 1.0) em vez de
+    // 0.0. Scope: AMBOS vazios — um lado vazio (ex.: outro tem palavras
+    // discriminantes) continua falhando como antes (comportamento
+    // conservador).
+    console.log('[4/6] JS token Jaccard (normalizeNameForMatch · Jaccard >= tokenMin · S248c: ambos vazios = 1.0)...');
     const tokenPairs = variantPairs
       .map((p) => {
         const na = normalizeNameForMatch(p.a_name, p.a_brand_eff);
         const nb = normalizeNameForMatch(p.b_name, p.b_brand_eff);
-        const jacc = tokenJaccard(na, nb);
+        const jacc = na === '' && nb === '' ? 1.0 : tokenJaccard(na, nb);
         return { ...p, a_norm: na, b_norm: nb, token_jacc: jacc };
       })
       .filter((p) => p.token_jacc >= tokenMin);
