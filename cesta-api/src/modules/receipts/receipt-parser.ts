@@ -11,16 +11,42 @@ const SUPERMARKET_KEYWORDS: Array<{ slug: string; patterns: RegExp[] }> = [
   { slug: 'alcampo', patterns: [/alcampo/i, /auchan/i] },
   { slug: 'lidl', patterns: [/\blidl\b/i] },
   { slug: 'froiz', patterns: [/froiz/i] },
-  { slug: 'dia', patterns: [/\bdia %?\b/i, /\bdia\s*max\b/i, /super\s*dia/i] },
+  // Sprint 247: pattern antigo `\bdia %?\b` falhava em "DIA %\n" porque o
+  // `\b` final não casa quando `%` precede `\n` (ambos non-word, sem
+  // boundary). Novo: linha começa com "dia" (word-boundary final deixa de
+  // depender do char seguinte). Pega "DIA", "DIA %", "DIA MAX".
+  { slug: 'dia', patterns: [/^\s*dia\b/im, /super\s*dia/i] },
   { slug: 'aldi', patterns: [/\baldi\b/i] },
 ];
 
 // Regex pra preço espanhol: "1,99" ou "1.99", opcional "€" / "EUR"
 const PRICE_REGEX = /(\d{1,4}[.,]\d{2})\s*€?/;
-const PRICE_END_REGEX = /(\d{1,4}[.,]\d{2})\s*€?\s*$/;
-const DATE_REGEX = /(\d{2})[\/\-](\d{2})[\/\-](\d{2,4})/;
+// Sprint 247 (#16): Tesseract às vezes inclui caracteres de ruído no fim
+// (pontos, hifens, OCR confusables tipo "·"). Aceitar trailing €/EUR
+// e um residual non-digit curto.
+const PRICE_END_REGEX = /(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu)?\s*[.\-·]?\s*$/i;
+// DATE: Mercadona "24/11/2026", DIA "24-11-2026", algumas notas "24.11.2026".
+// Separador whitespace (ex: "24 11 2026") NÃO é aceito aqui porque `\s`
+// cruza newline — "35\n24/11" seria capturado como "35-24-11" com year 11
+// (fora do range plausível). Se adapter confirmar que algum ticket usa
+// espaço mesmo, vira regex secundário com âncora de linha.
+const DATE_REGEX = /(\d{2})[\/\-.](\d{2})[\/\-.](\d{2,4})/;
 const QTY_REGEX = /^(\d{1,3}(?:[.,]\d+)?)\s*(?:x|X|\*)\s/;
-const TOTAL_LINE = /total\b.*?(\d{1,4}[.,]\d{2})/i;
+// TOTAL com OCR confusables (T0TAL · TGTAL · TOTAI) + variações de rodapé
+// espanhol: "TOTAL", "TOTAL A PAGAR", "IMPORTE TOTAL", "TOTAL FACTURA",
+// "TOTAL COMPRA".
+//
+// Sprint 247 AJUSTE Boss (2026-11-28 PR #234): regex original casava
+// SUBTOTAL porque "SUBTOTAL" contém "TOTAL" como sufixo e o regex não
+// tinha âncora. Lookbehind `(?<!sub)` bloqueia o match quando as 3
+// letras anteriores formam "sub" (case-insensitive via flag /i). Mantém
+// `(?!idad)` pra evitar "TOTALIDAD" (subtotal de IVA).
+//
+// Observação: a regex continua sem âncora de início de linha porque
+// `detectTotal` já itera line-by-line — ancorar com `^` deixaria de
+// captar "TOTAL... €" com prefixo whitespace que algumas notas trazem.
+const TOTAL_LINE =
+  /(?<!sub)(?:t[o0g]tal|t[1i]tal|totai|importe\s+t[o0]tal)(?!idad)\b[^0-9]*?(\d{1,4}[.,]\d{2})/i;
 
 export interface ParsedItem {
   rawText: string;

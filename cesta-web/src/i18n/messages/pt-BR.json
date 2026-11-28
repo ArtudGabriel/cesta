@@ -690,6 +690,8 @@
       "confirmRemove": "Excluir este ticket?",
       "processingOcr": "Processando OCR…",
       "errorDefault": "Erro ao processar o ticket.",
+      "extractionIncompleteTitle": "Não conseguimos ler os dados do ticket",
+      "extractionIncompleteBody": "O OCR não encontrou o total nem os produtos. Preencha os campos abaixo manualmente ou envie uma foto mais nítida.",
       "ticketAlt": "Ticket",
       "total": "Total",
       "productsCount": "Produtos ({count})",

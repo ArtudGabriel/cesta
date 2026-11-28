@@ -33,11 +33,16 @@ export function useReceipts() {
   });
 }
 
-export function useReceipt(id: string) {
+export function useReceipt(id: string, options?: { initialData?: Receipt }) {
   return useQuery({
     queryKey: EXPENSES_KEYS.receipt(id),
     queryFn: () => expensesService.getReceipt(id),
     enabled: Boolean(id),
+    // Sprint 247 (#16): initialData hydrata do SSR sem flash. Fica stale
+    // imediatamente pro polling do refetchInterval abaixo acionar a
+    // primeira revalidação no cliente.
+    initialData: options?.initialData,
+    initialDataUpdatedAt: options?.initialData ? 0 : undefined,
     refetchInterval: (query) => {
       const status = query.state.data?.status;
       return status === "pending" || status === "processing" ? 3000 : false;
