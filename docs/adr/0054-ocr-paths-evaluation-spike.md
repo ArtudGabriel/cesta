@@ -29,11 +29,13 @@ Boss abriu S250b spike pra comparar 3 caminhos alternativos antes de fechar o fi
 
 **Modelos:**
 
-| Engine | Size docker | Model file | Inferência CPU | Inferência GPU | Accuracy (SROIE) |
+| Engine | Size docker | Model file | Inferência CPU | Inferência GPU | Accuracy SROIE (paper · **não validado Cesta**) |
 |--------|-------------|------------|----------------|----------------|-------------------|
-| PaddleOCR mobile (PP-OCRv4) | ~500MB | ~10MB | 2-5 s / ticket | — | 85-93 % total/date receipts |
+| PaddleOCR mobile (PP-OCRv4) | ~500MB | ~10MB | 2-5 s / ticket | — | 85-93 % total/date |
 | PaddleOCR server | ~600MB | ~150MB | 5-15 s | 1-2 s | 90-96 % |
 | docTR (db_resnet50+crnn_vgg16) | ~800MB | ~250MB | 10-30 s | 2-4 s | 88-94 % |
+
+> Números SROIE são do paper original dos modelos · receipts en-US + zh-CN. **Não medidos contra tickets Cesta** (es-ES, fotos iPhone usuário). Servem de hipótese inicial, não garantia.
 
 **Restrições Render free tier:**
 
@@ -49,25 +51,25 @@ Boss abriu S250b spike pra comparar 3 caminhos alternativos antes de fechar o fi
 - [ ] Inferência batch 3 tickets concorrentes (simula fila BullMQ).
 - [ ] Docker image size final (impacta cold start Render deploy).
 
-**Prós:** $0 custo recorrente · acurácia 85-95 % plausível · stack preservado (Node app principal).
+**Prós:** $0 custo recorrente · accuracy 85-95 % em paper SROIE (**não validado contra tickets Cesta**) · stack preservado (Node app principal).
 **Contras:** complexidade Python+Node bridge · risco OOM Render free · deploy image pesada (~500MB+) encarece rebuild time · requires maintenance stack adicional.
 
 ### Caminho 2 — API free tier externa
 
 **Candidatas:**
 
-| API | Free tier | Latência | Accuracy receipts | Custo pós free | Requer |
+| API | Free tier | Latência | Accuracy receipts (vendor docs · **não validado Cesta**) | Custo pós free | Requer |
 |-----|-----------|----------|-------------------|----------------|--------|
-| OCR.space | 25 000 req/mês | 1-3 s | 70-85 % | $0.001-0.003/req | conta OCR.space (email), API key |
-| Google Cloud Vision | 1 000 req/mês | 500 ms-1.5 s | 93-97 % (`DOCUMENT_TEXT_DETECTION`) | $1.50/1k req | conta GCP + billing cadastrado |
-| Mindee Receipts API | 250 req/mês | 1-2 s | 95 %+ (receipt-specific) | $0.10/req | conta Mindee + API key |
-| Azure Form Recognizer | 500 páginas/mês | 1-2 s | 95 %+ (prebuilt-receipt) | $0.50/1k | conta Azure + billing |
+| OCR.space | 25 000 req/mês | 1-3 s | 70-85 % (vendor site) | $0.001-0.003/req | conta OCR.space (email), API key |
+| Google Cloud Vision | 1 000 req/mês | 500 ms-1.5 s | 93-97 % (vendor docs `DOCUMENT_TEXT_DETECTION`) | $1.50/1k req | conta GCP + billing cadastrado |
+| Mindee Receipts API | 250 req/mês | 1-2 s | 95 %+ (vendor docs receipt-specific) | $0.10/req | conta Mindee + API key |
+| Azure Form Recognizer | 500 páginas/mês | 1-2 s | 95 %+ (vendor docs prebuilt-receipt) | $0.50/1k | conta Azure + billing |
 
 **Status memory VETO:**
 
 > Memory `project-mvp-stack-zero-cost`: "VETO upgrade novo sem user aprovar; Carrefour/Alcampo pós-MVP". AWS Textract / GCP Vision / Azure *em modo pago* bloqueados por essa regra. Modo free tier precisa Boss escalar pro user decidir se aceita cadastrar billing (GCP exige cartão mesmo pra free tier).
 
-**OCR.space** é a única candidata que **não exige billing cadastrado** — signup só com email + API key grátis. 25k req/mês > uploads esperados do MVP (<1k/mês). Accuracy 70-85 % em receipts espanhol pode ser suficiente combinada com `receipt-parser` que já é tolerante a variações.
+**OCR.space** é a única candidata que **não exige billing cadastrado** — signup só com email + API key grátis. 25k req/mês > uploads esperados do MVP (<1k/mês). **A acurácia só será conhecida depois que o spike rodar** `scripts/ocr-spike-ocrspace.mjs` com API key real contra tickets Cesta — o 70-85 % do vendor é ponto de partida, não garantia.
 
 **Métricas a medir:**
 
@@ -75,7 +77,7 @@ Boss abriu S250b spike pra comparar 3 caminhos alternativos antes de fechar o fi
 - [ ] parseReceipt(raw) → total/date/items match ground-truth.
 - [ ] Mesma bateria 5-10 tickets (Froiz + Mercadona + DIA) quando disponível.
 
-**Prós:** zero infra nova · latência boa · accuracy alta (especialmente Vision/Mindee).
+**Prós:** zero infra nova · latência boa · accuracy citada alta em docs vendor (Vision/Mindee) · **a verificar empiricamente contra tickets Cesta no spike**.
 **Contras:** depende user criar conta externa · VETO parcial memory · risco fornecedor sunset free tier · PII sai do controle Cesta (privacidade: OCR.space afirma zero retention em paid plan; free tier incerto).
 
 ### Caminho 3 — Tesseract crop região de interesse por layout de mercado
@@ -112,45 +114,55 @@ Boss abriu S250b spike pra comparar 3 caminhos alternativos antes de fechar o fi
 
 | Métrica | Caminho 1 PaddleOCR | Caminho 2 OCR.space free | Caminho 3 Tesseract crop |
 |---------|---------------------|--------------------------|--------------------------|
-| **Total certo %** (test set) | TBD spike | TBD spike (precisa API key) | **0/1 (0 %) · 1 ticket Froiz** |
-| **Date certa %** | TBD spike | TBD spike | **0/1 (0 %)** |
-| **Baseline Tesseract (S250)** | — | — | 0/1 · 0 % total |
+| **Total certo %** (test set Cesta) | TBD spike | TBD spike (precisa API key) | **0/1 · N=1 Froiz · inconclusivo** |
+| **Date certa %** (test set Cesta) | TBD spike | TBD spike | **0/1 · N=1 · inconclusivo** |
+| **Baseline Tesseract (S250 PR #239)** | — | — | 0/1 · 0 % total (N=1) |
+| **Accuracy estimada vendor/paper** | 85-96 % (PaddleOCR SROIE paper) · **não validado Cesta** | 70-85 % (OCR.space docs) · **não validado Cesta** | n/a |
 | **Custo $/mês prod** | $0 (Render free apertado) | $0 até 25k req/mês | $0 |
 | **RAM pico** | 400-600 MB (burst) | +0 MB | +0 MB |
-| **Latência p50** | 3-8 s | 1-3 s | **~2.8 s (medido Froiz)** |
+| **Latência p50** | 3-8 s (paper estimate) | 1-3 s (vendor docs) | **~2.8 s (medido N=1 Froiz)** |
 | **Cold start (free tier)** | +3-8 s spawn | +500 ms TLS | 0 ms |
 | **Esforço dev** | 3-5 dias | 1-2 dias | 2-3 dias calibragem layouts |
 | **Deploy change** | Docker + Python runtime | API key env var | nenhuma |
 | **PII compliance** | 100 % self-host | API vendor tem acesso | 100 % self-host |
 
-### Caminho 3 — data point empírico Froiz (2026-11-28 Dev local)
+> **Linguagem de accuracy neste ADR:**
+>
+> - "Accuracy estimada vendor/paper" = número **publicado por fornecedor ou paper**, **NÃO medido contra test set Cesta**. Fica aqui como ponto de partida pro spike, **não como garantia**.
+> - "Total/Date certo %" = **métrica empírica Cesta** · será preenchida à medida que QA/Dev popular test set e rodar os scripts. Hoje N=1 em Caminho 3 e TBD em Caminhos 1/2.
+>
+> **Caminho 2** só vira veredito quando o script `scripts/ocr-spike-ocrspace.mjs` rodar com API key real contra ≥5 tickets Cesta. **Caminho 3** só vira veredito com test set completo (5-10 tickets · Boss pediu user).
+
+### Caminho 3 — data point empírico Froiz (2026-11-28 Dev local · **N=1 · inconclusivo**)
 
 ```
 | ticket                | slug  | total got/exp   | date got/exp          | ms   |
 | froiz-2026-11-10.jpg  | froiz | 168.00/11.63 ✗  | ∅/2026-11-10 ✗         | 2836 |
 ```
 
-**Diagnóstico:** o crop na região `{x: 0.4, y: 0.75, w: 0.6, h: 0.2}` capturou um preço aleatório (168.00) e o regex `PRICE_END_REGEX` do fallback escolheu o último match — **a região TOTAL do Froiz não está onde a heurística assumiu**. Hipóteses:
+**Observação crítica:** este é **1 ticket só**. Veredito definitivo pra C3 (bater OR não bater DoD 80 %) precisa **test set completo** (5-10 tickets Froiz+Mercadona+DIA · Boss pediu user). O ticket Froiz presente **não valida nem invalida** a hipótese de heurística região fixa — **inconclusivo**.
+
+**Diagnóstico do único ticket testado:** o crop na região `{x: 0.4, y: 0.75, w: 0.6, h: 0.2}` capturou um preço aleatório (168.00) e o regex `PRICE_END_REGEX` do fallback escolheu o último match. Hipóteses:
 
 1. A foto Froiz vem com rotação ou crop inicial diferente do assumido (TOTAL mais acima/abaixo).
 2. O TOTAL em Froiz não vem no quadrante bottom-right — pode estar em outro bloco.
 3. Preço 168.00 parece capturado de uma linha de item que ficou dentro da região (false positive do fallback).
 
-**Impacto na recomendação:** Caminho 3 **não pode ser recomendado só com heurística fixa**. Precisa calibragem per-mercado em múltiplos tickets antes de ser viável. Isso aumenta esforço dev (2-3 → 5+ dias) e maintenance recurring (cada rebrand quebra). Baixa a prioridade dele na recomendação.
+**Impacto na recomendação:** sinal **inicial** (não veredito) de que C3 **pode precisar** calibragem per-mercado + multiple tickets pra ser viável. Fica como aviso de risco — não como rejeição. Esforço dev pode subir (2-3 → 5+ dias) se o padrão se confirmar no test set completo.
 
 ## Recomendação preliminar (TBD pós spike)
 
-**Atualizada pós data point empírico Caminho 3** (1 ticket Froiz · 0/1 total certo · pior que baseline):
+**NÃO há recomendação definitiva com N=1.** A ordem sugerida abaixo é **hipótese de trabalho** pra testar com test set completo, não veredito.
 
-1. **Caminho 2 (OCR.space API free)** vira prioridade — zero infra nova, accuracy esperada 70-85 % em receipts ES bate DoD 80 % com folga, free tier 25k/mês cobre MVP com ampla margem. Boss precisa autorizar user criar conta OCR.space (email only, sem billing). **Decisão (A) aberta.**
-2. **Caminho 3 (Tesseract crop) baixa pra 3ª opção** — heurística layout Froiz falhou no 1 ticket testado; precisa calibragem per-mercado em múltiplos tickets antes de ser viável. Esforço dev sobe de 2-3 → 5+ dias + maintenance recurring (rebrand mercado quebra). Fica como fallback barato se Caminho 2 for vetado.
-3. **Caminho 1 (PaddleOCR/docTR)** continua último recurso — complexidade Python+Node + risco OOM Render free + deploy image pesado não justificam enquanto Caminho 2 for viável. Fica pra S251+ se MVP escalar além de 25k/mês E Caminho 2 falhar em acurácia.
+1. **Caminho 2 (OCR.space API free)** — hipótese inicial de prioridade pela facilidade de rodar e pelo custo $0 até 25k req/mês. A acurácia 70-85 % citada em docs do fornecedor **não foi medida contra tickets Cesta** · só vira veredito quando `scripts/ocr-spike-ocrspace.mjs` rodar com API key real. Boss escalou user: autorização conta OCR.space + fotos + gravações.
+2. **Caminho 3 (Tesseract crop)** — 1 ticket testado falhou, inconclusivo. Precisa test set completo pra decidir. Se bater, zero infra; se falhar, calibragem per-mercado pode encarecer dev.
+3. **Caminho 1 (PaddleOCR/docTR)** — último recurso enquanto Caminhos 2/3 não forem medidos. Complexidade Python+Node + risco OOM Render free (decisão B VETADA por Boss: Render Starter $7/mês fora da regra stack $0) + deploy image pesado.
 
 A recomendação final fecha quando:
 
-1. User fornecer 5-10 tickets adicionais (Boss pediu).
-2. Caminho 2 rodar com `OCRSPACE_API_KEY` setada (user cadastra) — populate agregado total/date %.
-3. Opcionalmente Caminho 3 ganhar calibragem Froiz correta + re-rodar.
+1. User fornecer 5-10 tickets adicionais + chave OCR.space + fotos + gravações (Boss já pediu · não repetir pedido).
+2. Caminho 2 rodar empírico contra test set Cesta — populate agregado total/date %.
+3. Caminho 3 ganhar calibragem Froiz correta + re-rodar contra o mesmo test set.
 4. Tabela empírica completa → Boss escolhe → S250c implementa.
 
 ## Entregas do spike (não-prod)
