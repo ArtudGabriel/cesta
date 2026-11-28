@@ -1,0 +1,26 @@
+[
+  {
+    "file": "froiz-2026-11-28.jpg",
+    "supermarketSlug": "froiz",
+    "purchaseDate": "2026-11-28",
+    "total": 42.17,
+    "itemsCount": 14,
+    "notes": "ticket foto iPhone 15 Pro · qualidade boa · sem desconto"
+  },
+  {
+    "file": "mercadona-2026-11-20.jpg",
+    "supermarketSlug": "mercadona",
+    "purchaseDate": "2026-11-20",
+    "total": 87.45,
+    "itemsCount": 23,
+    "notes": "Hacendado múltiplos · total com IVA"
+  },
+  {
+    "file": "dia-2026-11-15.jpg",
+    "supermarketSlug": "dia",
+    "purchaseDate": "2026-11-15",
+    "total": 31.9,
+    "itemsCount": 11,
+    "notes": "DIA Max · algumas linhas em promoção"
+  }
+]

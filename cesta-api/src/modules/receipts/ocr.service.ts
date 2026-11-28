@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import sharp from 'sharp';
-import { createWorker, type Worker as TesseractWorker } from 'tesseract.js';
+import { createWorker, PSM, type Worker as TesseractWorker } from 'tesseract.js';
 
 /**
  * Sprint 240 (#14 OCR Mercadona lento):
@@ -27,9 +27,42 @@ import { createWorker, type Worker as TesseractWorker } from 'tesseract.js';
  *
  * Se no futuro aumentar concurrency do worker receipts, trocar o singleton
  * por um pool keyed pela concurrency (ou usar PoolManager do tesseract.js).
+ *
+ * Sprint 250 (ADR 0053 · Boss escolha D — OCR real nota fiscal):
+ *
+ * Gate 4 S247 confirmou que Tesseract no stack atual só detecta supermarket
+ * slug em tickets reais (foto iPhone Froiz · 0 campo Total/Data/items). Root
+ * cause: imagens tiradas com flash/sombra/baixo contraste não bastam só
+ * grayscale+normalize+resize. S250 adiciona preprocessing agressivo opt-in
+ * + config PSM configurável via env, pra o benchmark harness
+ * (`scripts/ocr-benchmark.mjs`) achar a combinação ótima empírica contra
+ * test-fixtures/ocr/ (QA fornece tickets · gabarito em
+ * ground-truth.json).
+ *
+ * Decisões:
+ * - Preprocessing aggressive (OCR_AGGRESSIVE_PREPROCESS=1) empilha:
+ *   upscale lanczos3 pra >=MIN_UPSCALE_WIDTH quando imagem pequena (foto
+ *   recortada / ticket parcial), boost linear contraste, threshold binário
+ *   (Otsu-ish via linear+threshold combo), median blur pra ruído sal-pimenta.
+ *   Default OFF pra não regredir o cenário base até o benchmark decidir.
+ * - PSM configurável (OCR_PSM=4|6) via worker.setParameters. Default 6
+ *   (uniform single block), que é o que Tesseract usa de padrão em texto
+ *   puro linear. 4 = texto em colunas, útil se ticket vem em 2 colunas
+ *   (Mercadona layout).
+ * - DoD: benchmark harness alcança total certo em ≥80% test set sem trocar
+ *   de engine. Se não, ADR 0053 § Fallback propõe self-host alternativo
+ *   (PaddleOCR / docTR · stack $0 preservado · VETO AWS/GCP/Azure).
  */
 
 const MAX_IMAGE_WIDTH = 2000;
+const MIN_UPSCALE_WIDTH = 1500;
+
+export type OcrPsm = 4 | 6;
+
+export interface OcrServiceConfig {
+  psm?: OcrPsm;
+  aggressivePreprocess?: boolean;
+}
 
 export interface OcrResult {
   text: string;
@@ -39,7 +72,27 @@ export interface OcrResult {
     initMs: number;
     totalMs: number;
     resized: boolean;
+    upscaled: boolean;
+    aggressivePreprocess: boolean;
+    psm: OcrPsm;
   };
+}
+
+/**
+ * Sprint 250: resolve PSM default vindo de config DI OU env OCR_PSM.
+ * Tipagem defensiva — aceita '4'/'6' string (env) ou 4/6 number.
+ */
+function resolvePsm(fromConfig: OcrPsm | undefined): OcrPsm {
+  if (fromConfig === 4 || fromConfig === 6) return fromConfig;
+  const raw = process.env.OCR_PSM?.trim();
+  if (raw === '4') return 4;
+  return 6;
+}
+
+function resolveAggressive(fromConfig: boolean | undefined): boolean {
+  if (typeof fromConfig === 'boolean') return fromConfig;
+  const raw = process.env.OCR_AGGRESSIVE_PREPROCESS?.trim();
+  return raw === '1' || raw === 'true';
 }
 
 /**
@@ -68,6 +121,13 @@ export class OcrService implements OnModuleDestroy {
   private workerPromise: Promise<TesseractWorker> | null = null;
   private initDurationMs = 0;
   private destroyed = false;
+  private readonly psm: OcrPsm;
+  private readonly aggressivePreprocess: boolean;
+
+  constructor(config: OcrServiceConfig = {}) {
+    this.psm = resolvePsm(config.psm);
+    this.aggressivePreprocess = resolveAggressive(config.aggressivePreprocess);
+  }
 
   async extractTextFromImage(imagePath: string): Promise<OcrResult> {
     if (this.destroyed) throw new OcrServiceDestroyedError();
@@ -78,9 +138,28 @@ export class OcrService implements OnModuleDestroy {
     const base = sharp(imagePath).rotate().grayscale().normalize();
     const meta = await base.metadata();
     let resized = false;
+    let upscaled = false;
     if (meta.width && meta.width > MAX_IMAGE_WIDTH) {
       base.resize({ width: MAX_IMAGE_WIDTH });
       resized = true;
+    } else if (
+      this.aggressivePreprocess &&
+      meta.width &&
+      meta.width < MIN_UPSCALE_WIDTH
+    ) {
+      // Sprint 250: ticket parcial / foto recortada vem abaixo do limite
+      // em que Tesseract segmenta glifos com confiança. Lanczos3 preserva
+      // bordas melhor que bilinear/bicubic no upscale pra OCR.
+      base.resize({ width: MIN_UPSCALE_WIDTH, kernel: 'lanczos3' });
+      upscaled = true;
+    }
+    if (this.aggressivePreprocess) {
+      // Linear boost contraste pré-threshold (gain 1.3 · bias -40) espalha
+      // o histograma; threshold binário (170) separa texto preto do fundo
+      // branco/cinza. Median blur suaviza ruído sal-pimenta sem borrar
+      // bordas de glifo. Ordem importa: upscale → contraste → threshold →
+      // median (evita median destruir glifos pequenos antes do upscale).
+      base.linear(1.3, -40).threshold(170).median(1);
     }
     const preprocessed = await base.toBuffer();
     const preprocessMs = Date.now() - preprocessStart;
@@ -108,6 +187,9 @@ export class OcrService implements OnModuleDestroy {
         initMs: this.initDurationMs,
         totalMs: Date.now() - totalStart,
         resized,
+        upscaled,
+        aggressivePreprocess: this.aggressivePreprocess,
+        psm: this.psm,
       },
     };
   }
@@ -121,16 +203,25 @@ export class OcrService implements OnModuleDestroy {
    * Sprint 243: dispara `OcrServiceDestroyedError` se o service já foi
    * shutdown — evita re-criar o worker entre o terminate e o fim do
    * processo (Render SIGTERM grace window).
+   *
+   * Sprint 250: aplica PSM via setParameters logo após boot. Fica preso
+   * ao worker (singleton) pelo tempo de vida do service — trocar PSM em
+   * runtime exigiria re-init. Benchmark harness roda isolado com env
+   * OCR_PSM distinto por combo.
    */
   private async getOrCreateWorker(): Promise<TesseractWorker> {
     if (this.destroyed) throw new OcrServiceDestroyedError();
     if (this.workerPromise) return this.workerPromise;
     const initStart = Date.now();
     this.workerPromise = createWorker('spa')
-      .then((worker) => {
+      .then(async (worker) => {
+        await worker.setParameters({
+          tessedit_pageseg_mode:
+            this.psm === 4 ? PSM.SINGLE_COLUMN : PSM.SINGLE_BLOCK,
+        });
         this.initDurationMs = Date.now() - initStart;
         this.logger.log(
-          `Tesseract worker singleton initialized in ${this.initDurationMs}ms`,
+          `Tesseract worker singleton initialized in ${this.initDurationMs}ms (psm=${this.psm} aggressive=${this.aggressivePreprocess})`,
         );
         return worker;
       })

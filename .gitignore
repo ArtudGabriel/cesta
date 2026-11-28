@@ -46,6 +46,14 @@ coverage/
 cesta-api/uploads/
 tmp/
 
+# Sprint 250 — OCR test tickets (PII · nunca commitar imagens)
+test-fixtures/ocr/*.jpg
+test-fixtures/ocr/*.jpeg
+test-fixtures/ocr/*.png
+test-fixtures/ocr/*.webp
+test-fixtures/ocr/*.heic
+test-fixtures/ocr/*.pdf
+
 # Memory + local claude settings (per-dev)
 .claude/local/
 
