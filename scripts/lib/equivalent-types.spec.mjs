@@ -192,8 +192,10 @@ test('pan tostadas / rallado / hamburguesa / perrito FORA', () => {
 console.log('\nclassifyTypeKey — fora do piloto');
 test('produtos outros → null', () => {
   assert.equal(classifyTypeKey('Coca-Cola Zero 2L', 'Coca-Cola'), null);
-  assert.equal(classifyTypeKey('Yogur natural Danone pack 6', 'Danone'), null);
+  // Sprint 249: yogur natural AGORA tem typeKey próprio (yogur_natural).
+  // Chocolate / refrigerante continuam fora.
   assert.equal(classifyTypeKey('Chocolate Milka 125g', 'Milka'), null);
+  assert.equal(classifyTypeKey('Zumo de naranja Hacendado 1L', 'Hacendado'), null);
 });
 
 // ────────────────────────────────────────────────────────────
@@ -445,6 +447,231 @@ test('tamanhos diferentes → keys distintas', () => {
   const l1 = equivalentGroupKey('leche-entera', parseSize('1L'), 'Leche entera 1L');
   const l2 = equivalentGroupKey('leche-entera', parseSize('1,5L'), 'Leche entera 1,5L');
   assert.notEqual(l1, l2);
+});
+
+// ────────────────────────────────────────────────────────────
+// Sprint 249 (ADR 0052) — expand +5 cats piloto
+// (arroz · pasta · azucar · yogur_natural · tomate_frito)
+// ────────────────────────────────────────────────────────────
+
+console.log('\nS249 classifyTypeKey — ARROZ');
+test('arroz basmati/bomba/integral/largo/redondo/vaporizado/risotto', () => {
+  assert.equal(classifyTypeKey('Arroz basmati Tilda 1 Kg', 'Tilda'), 'arroz');
+  assert.equal(classifyTypeKey('Arroz bomba La fallera 1 Kg', 'La fallera'), 'arroz');
+  assert.equal(classifyTypeKey('Arroz integral SOS 1 Kg', 'SOS'), 'arroz');
+  assert.equal(classifyTypeKey('Arroz largo Hacendado', 'Hacendado'), 'arroz');
+  assert.equal(classifyTypeKey('Arroz redondo Hacendado', 'Hacendado'), 'arroz');
+  assert.equal(classifyTypeKey('Arroz vaporizado Brillante 1 Kg', 'Brillante'), 'arroz');
+  assert.equal(classifyTypeKey('Arroz risotto Riso scotti 500 g', 'Riso scotti'), 'arroz');
+});
+test('arroz sem variante OBRIGATÓRIA → FORA', () => {
+  assert.equal(classifyTypeKey('Arroz Hacendado', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Arroz Sabor', null), null);
+});
+test('arroz pratos prontos / ultracongelado / con leche FORA', () => {
+  assert.equal(classifyTypeKey('Arroz cocido basmati Sabroz', null), null);
+  assert.equal(classifyTypeKey('Arroz con leche Hacendado', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Arroz tres delicias Hacendado ultracongelado', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Arroz de marisco Dia Al Punto 330 g', 'Dia Al Punto'), null);
+  assert.equal(classifyTypeKey('Arroz para microondas Hacendado ultracongelado', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Arroz negro Hacendado ultracongelado', 'Hacendado'), null);
+});
+test('arroz head-noun check', () => {
+  // "Vinagre de arroz" — nome NÃO começa com "arroz" → FORA
+  assert.equal(classifyTypeKey('Vinagre de arroz Hacendado', 'Hacendado'), null);
+  // "Harina de arroz" idem
+  assert.equal(classifyTypeKey('Harina de arroz integral', null), null);
+});
+
+console.log('\nS249 classifyTypeKey — PASTA');
+test('pasta formatos aceitos', () => {
+  assert.equal(classifyTypeKey('Espagueti Dia Al Diante 1 Kg', 'Dia Al Diante'), 'pasta');
+  assert.equal(classifyTypeKey('Espaguetis N.º 5 Barilla 500 g', 'Barilla'), 'pasta');
+  assert.equal(classifyTypeKey('Macarrones Dia Al Diante 500 g', 'Dia Al Diante'), 'pasta');
+  assert.equal(classifyTypeKey('Fusilli La Molisana 500 g', 'La molisana'), 'pasta');
+  assert.equal(classifyTypeKey('Macarrones integrales Dia Al Diante 500 g', 'Dia Al Diante'), 'pasta');
+  assert.equal(classifyTypeKey('Espaguetis integrales Gallo 450 g', 'Gallo'), 'pasta');
+});
+test('pasta dentifrício MASSIVO FORA (bug diagnose S249)', () => {
+  assert.equal(classifyTypeKey('Pasta de dientes Colgate 100 ml', 'Colgate'), null);
+  assert.equal(classifyTypeKey('Pasta de dientes blanqueadora Imaqe 75 ml', 'Imaqe'), null);
+  assert.equal(classifyTypeKey('Pasta de dientes anticaries Sensodyne 75 ml', 'Sensodyne'), null);
+  assert.equal(classifyTypeKey('Pasta de dientes Bluey Colgate 50 ml', 'Colgate'), null);
+});
+test('pasta frutos secos / limpeza FORA', () => {
+  assert.equal(classifyTypeKey('Pasta de almendra Hacendado', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Pasta de sésamo Tahini Hacendado', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Pasta Piedra blanca multiusos Power Paste Scrub Daddy con estropajo Scrub Mommy', null), null);
+});
+test('pasta pratos prontos / orientais FORA', () => {
+  assert.equal(classifyTypeKey('Espaguetis a la carbonara Selección de Dia 350 g', 'Dia'), null);
+  assert.equal(classifyTypeKey('Macarrones a la boloñesa Selección de Dia 350 g', 'Dia'), null);
+  assert.equal(classifyTypeKey('Pasta con pollo al pesto Hacendado ultracongelada', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Macarrones al huevo Gallo 450 g', 'Gallo'), null);
+  assert.equal(classifyTypeKey('Macarrones Mac & Cheese Bacon Hacendado gratinados', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Fideos orientales Yakisoba sabor soja Hacendado', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Fideos de arroz vermicelli Tiger Khan 250 g', 'Tiger Khan'), null);
+});
+test('pasta head-noun check', () => {
+  assert.equal(classifyTypeKey('Salsa de pasta Hacendado', 'Hacendado'), null);
+});
+
+console.log('\nS249 classifyTypeKey — AZUCAR');
+test('azucar blanca/morena/glas aceitos', () => {
+  assert.equal(classifyTypeKey('Azúcar blanco Azucarera 1 Kg', 'Azucarera'), 'azucar');
+  assert.equal(classifyTypeKey('Azúcar blanco Hacendado', 'Hacendado'), 'azucar');
+  assert.equal(classifyTypeKey('Azúcar moreno de caña Hacendado', 'Hacendado'), 'azucar');
+  assert.equal(classifyTypeKey('Azúcar glas Hacendado', 'Hacendado'), 'azucar');
+  assert.equal(classifyTypeKey('Azúcar glacé Dia 300 g', 'Dia'), 'azucar');
+});
+test('azucar sobres/terrones/vainillado/amarillo FORA', () => {
+  assert.equal(classifyTypeKey('Azúcar blanco en sobres Azucarera 300 g', 'Azucarera'), null);
+  assert.equal(classifyTypeKey('Azúcar blanco en terrones Azucarera 500 g', 'Azucarera'), null);
+  assert.equal(classifyTypeKey('Azúcar vainillado Hacendado', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Azúcar amarillo Sidul 500 g', 'Sidul'), null);
+});
+test('azucar sem variante OBRIGATÓRIA → FORA', () => {
+  assert.equal(classifyTypeKey('Azúcar Hacendado', 'Hacendado'), null);
+});
+test('azucar ASCII vs acento tudo aceito', () => {
+  assert.equal(classifyTypeKey('Azucar blanco 1 Kg', null), 'azucar');
+  assert.equal(classifyTypeKey('Azúcar moreno 1 Kg', null), 'azucar');
+});
+
+console.log('\nS249 classifyTypeKey — YOGUR_NATURAL');
+test('yogur natural / griego / desnatado aceitos', () => {
+  assert.equal(classifyTypeKey('Yogur natural Hacendado', 'Hacendado'), 'yogur_natural');
+  assert.equal(classifyTypeKey('Yogur griego natural Danone 4 x 110 g', 'Danone'), 'yogur_natural');
+  assert.equal(classifyTypeKey('Yogur griego Dia Fidias 1 Kg', 'Dia Fidias'), 'yogur_natural');
+  assert.equal(classifyTypeKey('Yogur natural Hacendado 0% MG 0% azúcares añadidos', 'Hacendado'), 'yogur_natural');
+  assert.equal(classifyTypeKey('Yogur natural al estilo griego', 'MILSANI®'), 'yogur_natural');
+});
+test('yogur sabores FORA (Boss rule)', () => {
+  assert.equal(classifyTypeKey('Yogur de fresa líquido Danonino 4 x 70 g', 'Danonino'), null);
+  assert.equal(classifyTypeKey('Yogur griego con fresa Hacendado', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Yogur griego con mango Hacendado', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Yogur con frutas Hacendado', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Yogur griego stracciatella Danone 4 x 110 g', 'Danone'), null);
+  assert.equal(classifyTypeKey('Yogur azucarado YogoMix Bolitas Hacendado con bolitas chocolateadas', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Yogur con Smarties Nestlé 2 x 128 g', 'Nestlé'), null);
+});
+test('yogur formatos bebível / vegetal FORA', () => {
+  assert.equal(classifyTypeKey('Yogur líquido natural Dia Láctea 1 Kg', 'Dia Láctea'), null);
+  assert.equal(classifyTypeKey('Yogur líquido 00% de fresa', 'MILSANI®'), null);
+  assert.equal(classifyTypeKey('Yogur de soja lima limón Alpro 400 g', 'Alpro'), null);
+});
+test('yogur sem variante OBRIGATÓRIA → FORA', () => {
+  assert.equal(classifyTypeKey('Yogur Hacendado', 'Hacendado'), null);
+});
+
+console.log('\nS249 classifyTypeKey — TOMATE_FRITO');
+test('tomate frito clásico / casero / sin-azúcar / con-aceite aceitos', () => {
+  assert.equal(classifyTypeKey('Tomate frito Hacendado', 'Hacendado'), 'tomate_frito');
+  assert.equal(classifyTypeKey('Tomate frito Dia Vegecampo 550 g', 'Dia Vegecampo'), 'tomate_frito');
+  assert.equal(classifyTypeKey('Tomate frito Solís 350 g', 'Solís'), 'tomate_frito');
+  assert.equal(classifyTypeKey('Tomate frito Orlando 350 g', 'Orlando'), 'tomate_frito');
+  assert.equal(classifyTypeKey('Tomate frito 0% azúcares añadidos Hida 350 g', 'Hida'), 'tomate_frito');
+  assert.equal(classifyTypeKey('Tomate frito estilo casero Solís 350 g', 'Solís'), 'tomate_frito');
+  assert.equal(classifyTypeKey('Tomate frito receta artesana Hacendado', 'Hacendado'), 'tomate_frito');
+  assert.equal(classifyTypeKey('Tomate frito con aceite oliva Orlando 350 g', 'Orlando'), 'tomate_frito');
+  assert.equal(classifyTypeKey('Tomate frito bio Dia Vegecampo 350 g', 'Dia Vegecampo'), 'tomate_frito');
+});
+test('tomate SEM "frito" FORA (fruto fresco / outras conservas)', () => {
+  assert.equal(classifyTypeKey('Tomate pera', null), null);
+  assert.equal(classifyTypeKey('Tomate canario', null), null);
+  assert.equal(classifyTypeKey('Tomate cherry EROSKI, bandeja 500 g', 'EROSKI'), null);
+  assert.equal(classifyTypeKey('Tomate doble concentrado Hacendado extra', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Tomate entero pelado Hacendado', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Tomate ensalada', null), null);
+  assert.equal(classifyTypeKey('Tomate para untar Hacendado con aceite de oliva', 'Hacendado'), null);
+  assert.equal(classifyTypeKey('Tomate chocmato bandeja 400 g', null), null);
+});
+
+console.log('\nS249 variantCanon — discrimination');
+test('arroz basmati ≠ integral ≠ redondo', () => {
+  assert.notEqual(
+    variantCanon('Arroz basmati Hacendado', 'arroz'),
+    variantCanon('Arroz integral largo Hacendado', 'arroz'),
+  );
+  assert.notEqual(
+    variantCanon('Arroz redondo Hacendado', 'arroz'),
+    variantCanon('Arroz basmati Hacendado', 'arroz'),
+  );
+});
+test('pasta espaguetis ≠ macarrones ≠ fusilli', () => {
+  const espag = variantCanon('Espagueti Dia Al Diante 1 Kg', 'pasta');
+  const maca = variantCanon('Macarrones Dia Al Diante 1 Kg', 'pasta');
+  const fusi = variantCanon('Fusilli La Molisana 500 g', 'pasta');
+  assert.notEqual(espag, maca);
+  assert.notEqual(maca, fusi);
+  assert.notEqual(espag, fusi);
+});
+test('pasta integral separa de normal (singular + plural)', () => {
+  const regular = variantCanon('Macarrones Dia Al Diante 500 g', 'pasta');
+  const integralPl = variantCanon('Macarrones integrales Dia Al Diante 500 g', 'pasta');
+  const integralSg = variantCanon('Spaghetti integral Hacendado', 'pasta');
+  assert.notEqual(regular, integralPl);
+  assert.notEqual(regular, integralSg);
+  // Sprint 249 bug regex: /\bintegrales?\b/ nunca casa "integral" (singular)
+  // porque `s?` dentro de `\b` quantifies ao char "s". Fix: /\bintegral(es)?\b/.
+  assert.ok(integralSg.includes('pasta_integral'), `integralSg deveria conter pasta_integral, got ${integralSg}`);
+});
+test('azucar blanco ≠ moreno ≠ glas', () => {
+  const b = variantCanon('Azúcar blanco Azucarera 1 Kg', 'azucar');
+  const m = variantCanon('Azúcar moreno de caña Hacendado', 'azucar');
+  const g = variantCanon('Azúcar glas Hacendado', 'azucar');
+  assert.notEqual(b, m);
+  assert.notEqual(m, g);
+  assert.notEqual(b, g);
+});
+test('yogur griego ≠ natural simples', () => {
+  const griego = variantCanon('Yogur griego natural Danone 4 x 110 g', 'yogur_natural');
+  const plain = variantCanon('Yogur natural Hacendado', 'yogur_natural');
+  assert.notEqual(griego, plain);
+});
+test('tomate casero ≠ clásico ≠ sin-azúcar', () => {
+  const classico = variantCanon('Tomate frito Hacendado', 'tomate_frito');
+  const casero = variantCanon('Tomate frito estilo casero Hacendado', 'tomate_frito');
+  const sinAz = variantCanon('Tomate frito 0% azúcares añadidos Hacendado', 'tomate_frito');
+  assert.notEqual(classico, casero);
+  assert.notEqual(casero, sinAz);
+  assert.notEqual(classico, sinAz);
+});
+
+console.log('\nS249 equivalentGroupKey cross-brand mesma variante');
+test('arroz basmati 1kg Hacendado vs Tilda = mesma key', () => {
+  const k1 = equivalentGroupKey(
+    'arroz',
+    canonicalSize('Arroz basmati Hacendado', 1, 'KILOGRAM'),
+    'Arroz basmati Hacendado',
+    1,
+    'KILOGRAM',
+  );
+  const k2 = equivalentGroupKey(
+    'arroz',
+    canonicalSize('Arroz basmati Tilda 1 Kg', 1, 'KILOGRAM'),
+    'Arroz basmati Tilda 1 Kg',
+    1,
+    'KILOGRAM',
+  );
+  assert.equal(k1, k2);
+});
+test('tomate frito 350g sin-azúcar vs casero → keys distintas', () => {
+  const sinAz = equivalentGroupKey(
+    'tomate_frito',
+    canonicalSize('Tomate frito 0% azúcares añadidos Hida 350 g', 350, 'GRAM'),
+    'Tomate frito 0% azúcares añadidos Hida 350 g',
+    350,
+    'GRAM',
+  );
+  const casero = equivalentGroupKey(
+    'tomate_frito',
+    canonicalSize('Tomate frito estilo casero Solís 350 g', 350, 'GRAM'),
+    'Tomate frito estilo casero Solís 350 g',
+    350,
+    'GRAM',
+  );
+  assert.notEqual(sinAz, casero);
 });
 
 console.log(`\n${pass} pass · ${fail} fail`);
