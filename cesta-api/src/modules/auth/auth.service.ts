@@ -70,6 +70,7 @@ export class AuthService {
       passwordHash,
       name: dto.name,
       locale: dto.locale,
+      ocrConsent: dto.ocrConsent,
     });
 
     if (user.email) {

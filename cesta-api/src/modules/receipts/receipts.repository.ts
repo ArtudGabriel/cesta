@@ -79,6 +79,16 @@ export class ReceiptsRepository {
       purchaseDate?: Date | null;
       total?: number | null;
       ocrRawText?: string | null;
+      // Sprint 254 (ADR 0057) telemetria sem PII.
+      ocrProvider?: 'tesseract' | 'ocrspace' | 'both' | null;
+      fallbackReason?:
+        | 'none'
+        | 'total_missing'
+        | 'items_ne'
+        | 'payment_ne'
+        | 'both_failed'
+        | null;
+      needsReview?: boolean;
     },
   ): Promise<Receipt> {
     return this.prisma.receipt.update({
@@ -90,6 +100,9 @@ export class ReceiptsRepository {
         total:
           data.total != null ? new Prisma.Decimal(data.total) : undefined,
         ocrRawText: data.ocrRawText,
+        ocrProvider: data.ocrProvider ?? undefined,
+        fallbackReason: data.fallbackReason ?? undefined,
+        needsReview: data.needsReview,
       },
     });
   }

@@ -120,6 +120,11 @@ export interface ParsedReceipt {
   purchaseDate: Date | null;
   total: number | null;
   items: ParsedItem[];
+  // Sprint 254 (ADR 0057): valor da maior linha de pagamento (TARJETA /
+  // IMPORTE / Tarjetas / Efectivo / Entrega), excluindo SUBTOTAL/BASE/
+  // CUOTA. Usado pelo ReceiptsProcessor pra decidir fallback OCR.space:
+  // se `total != paymentValue` com diff > 0.01€, dispara trigger `payment_ne`.
+  paymentValue: number | null;
 }
 
 function toNumber(raw: string): number {
@@ -255,10 +260,30 @@ function parseItemLine(rawLine: string): ParsedItem | null {
   };
 }
 
+function detectPaymentValue(text: string): number | null {
+  const lines = text.split(/\r?\n/);
+  const isValid = (n: number) =>
+    Number.isFinite(n) && n > 0 && n < 100000;
+  const vals: number[] = [];
+  for (const line of lines) {
+    if (PAYMENT_EXCLUDE_RE.test(line)) continue;
+    for (const re of PAYMENT_LINES) {
+      const m = line.match(re);
+      if (m) {
+        const n = toNumber(m[1]);
+        if (isValid(n)) vals.push(n);
+      }
+    }
+  }
+  if (vals.length === 0) return null;
+  return Math.max(...vals);
+}
+
 export function parseReceipt(rawText: string): ParsedReceipt {
   const supermarketSlug = detectSupermarket(rawText);
   const purchaseDate = detectDate(rawText);
   const total = detectTotal(rawText);
+  const paymentValue = detectPaymentValue(rawText);
 
   const lines = rawText.split(/\r?\n/);
   const items: ParsedItem[] = [];
@@ -267,7 +292,7 @@ export function parseReceipt(rawText: string): ParsedReceipt {
     if (parsed) items.push(parsed);
   }
 
-  return { supermarketSlug, purchaseDate, total, items };
+  return { supermarketSlug, purchaseDate, total, items, paymentValue };
 }
 
 // Exportado para testes/debug
@@ -275,5 +300,6 @@ export const __test__ = {
   parseItemLine,
   detectSupermarket,
   detectTotal,
+  detectPaymentValue,
   PRICE_REGEX,
 };

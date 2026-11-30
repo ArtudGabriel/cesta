@@ -49,6 +49,7 @@ export function RegisterForm() {
       confirmPassword: "",
       name: "",
       locale: defaultLocale,
+      ocrConsent: false,
     },
   });
 
@@ -60,6 +61,7 @@ export function RegisterForm() {
       password: data.password,
       name: data.name || undefined,
       locale: data.locale ?? defaultLocale,
+      ocrConsent: data.ocrConsent ?? false,
     };
     registerMutation.mutate(payload);
   }
@@ -167,6 +169,28 @@ export function RegisterForm() {
           {...register("confirmPassword")}
         />
         <FieldError message={errors.confirmPassword?.message} />
+      </div>
+
+      {/* Sprint 254 (ADR 0057) — GDPR consentimento OCR.space opcional
+         no register. Unchecked: user pode consentir depois em /perfil
+         (upload /gastos bloqueado até lá). */}
+      <div className="rounded-md border border-border bg-surface p-3">
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            {...register("ocrConsent")}
+            className="mt-1 h-4 w-4 cursor-pointer accent-cesta-green"
+          />
+          <span className="text-muted">
+            {t("register.ocrConsentLabel")}{" "}
+            <Link
+              href="/politica-privacidade#ocr"
+              className="text-cesta-green underline"
+            >
+              {t("register.ocrConsentLink")}
+            </Link>
+          </span>
+        </label>
       </div>
 
       <Button

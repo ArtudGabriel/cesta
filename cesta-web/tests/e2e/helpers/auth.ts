@@ -35,6 +35,7 @@ export function baseUser(overrides: Partial<MockUser> = {}): MockUser {
     cookiesAcceptedAt: "2026-01-01T00:00:00.000Z",
     emailVerifiedAt: "2026-11-26T00:00:00.000Z",
     twoFactorEnabled: false,
+    ocrConsentGrantedAt: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     ...overrides,
   };

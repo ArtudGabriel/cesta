@@ -77,7 +77,9 @@
       "passwordMismatch": "As senhas não coincidem",
       "submit": "Criar conta",
       "hasAccount": "Já tem conta?",
-      "login": "Entrar"
+      "login": "Entrar",
+      "ocrConsentLabel": "Autorizo o envio de fotos de notas fiscais ao OCR.space (EUA) para leitura automática de total e data. Posso revogar em Perfil.",
+      "ocrConsentLink": "Mais informações"
     },
     "verifyEmail": {
       "title": "Confirmando seu e-mail",
@@ -418,6 +420,16 @@
   },
   "profile": {
     "pageTitle": "Minha conta",
+    "ocrConsent": {
+      "title": "Leitura de notas",
+      "heading": "Autorização OCR.space",
+      "body": "Para ler o total e a data das suas notas enviamos a foto ao OCR.space (EUA). Seu nome, e-mail e dados de perfil nunca saem do servidor da Cesta.",
+      "statusGranted": "Autorizado em {date}",
+      "statusMissing": "Ainda não autorizado · o escaneamento está desabilitado",
+      "grantCta": "Autorizar",
+      "revokeCta": "Autorizado",
+      "learnMore": "Mais informações"
+    },
     "nameFallback": "Sem nome",
     "memberSince": "Desde {date}",
     "preferencesTitle": "Preferências",
@@ -730,7 +742,10 @@
       "rateLimited": "Você enviou notas demais. Tente em 1 hora.",
       "sendCta": "Enviar",
       "cancelCta": "Cancelar",
-      "retryCta": "Tentar novamente"
+      "retryCta": "Tentar novamente",
+      "consentRequiredTitle": "Autorização necessária",
+      "consentRequiredBody": "Para ler suas notas usamos o OCR.space (EUA). Precisamos da sua autorização antes de enviar a foto.",
+      "consentRequiredCta": "Autorizar em Perfil"
     },
     "edit": {
       "itemsHeading": "Produtos ({count})",

@@ -1519,6 +1519,8 @@ export interface components {
             sortUnitPreference?: "absolute" | "unit";
             nutriSortEnabled?: boolean;
             nutriHealthyOnly?: boolean;
+            /** @description Consentimento OCR.space (GDPR art.6). true = aprova; false = revoga. */
+            ocrConsent?: boolean;
         };
         ConsentDto: {
             /**
@@ -1615,6 +1617,8 @@ export interface components {
              * @enum {string}
              */
             locale: "es" | "pt-BR";
+            /** @description Consentimento OCR.space (GDPR). true aprova; omit/false → user consente depois. */
+            ocrConsent?: boolean;
         };
         LoginDto: {
             /** @example maria@example.com */
@@ -1690,6 +1694,11 @@ export interface components {
             emailVerifiedAt: string | null;
             /** @description 2FA TOTP ativado (Sprint 99). UI /perfil Seguridad. */
             twoFactorEnabled: boolean;
+            /**
+             * Format: date-time
+             * @description Sprint 254 (ADR 0057): consentimento OCR.space concedido (GDPR art.6). null = não concedido · bloqueia upload /gastos.
+             */
+            ocrConsentGrantedAt: string | null;
             /** Format: date-time */
             createdAt: string;
         };

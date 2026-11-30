@@ -35,6 +35,12 @@ jest.mock('sharp', () => ({
   default: jest.fn(() => sharpInstance),
 }));
 
+// Sprint 254 (ADR 0057): mock readFile pra isolar OCR.space test de IO
+// real.
+jest.mock('node:fs/promises', () => ({
+  readFile: jest.fn(),
+}));
+
 import { OcrService, OcrServiceDestroyedError } from './ocr.service';
 
 describe('OcrService (Sprint 240 #14)', () => {
@@ -289,6 +295,124 @@ describe('OcrService (Sprint 240 #14)', () => {
       expect(r.timings.resized).toBe(true);
       expect(r.timings.upscaled).toBe(false);
       await s.onModuleDestroy();
+    });
+  });
+
+  describe('extractTextFromImageViaOcrspace (Sprint 254 ADR 0057)', () => {
+    // Boss 2026-11-30: credencial só em env Render. Payload outbound
+    // estrito — nunca userId/email/receiptId/metadata.
+    let fetchMock: jest.Mock;
+    let readFileMock: jest.Mock;
+
+    beforeEach(() => {
+      // Stub global fetch + readFile
+      fetchMock = jest.fn();
+      (globalThis as unknown as { fetch: unknown }).fetch = fetchMock;
+      // Stub readFile via import
+      readFileMock = jest.requireMock('node:fs/promises')
+        .readFile as jest.Mock;
+    });
+
+    it('isOcrspaceConfigured retorna true quando env set', () => {
+      process.env.OCRSPACE_API_KEY = 'test-key-123';
+      const s = new OcrService();
+      expect(s.isOcrspaceConfigured()).toBe(true);
+    });
+
+    it('isOcrspaceConfigured retorna false quando env missing ou vazio', () => {
+      delete process.env.OCRSPACE_API_KEY;
+      const s = new OcrService();
+      expect(s.isOcrspaceConfigured()).toBe(false);
+      process.env.OCRSPACE_API_KEY = '   ';
+      expect(s.isOcrspaceConfigured()).toBe(false);
+    });
+
+    it('extractTextFromImageViaOcrspace throws quando env missing', async () => {
+      delete process.env.OCRSPACE_API_KEY;
+      const s = new OcrService();
+      await expect(
+        s.extractTextFromImageViaOcrspace('/tmp/r.jpg'),
+      ).rejects.toThrow(/OCRSPACE_API_KEY not configured/);
+    });
+
+    it('payload NÃO contém userId/email/receiptId/path real (GDPR)', async () => {
+      process.env.OCRSPACE_API_KEY = 'test-key-abc';
+      readFileMock.mockResolvedValue(Buffer.from('fake-image'));
+      fetchMock.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ParsedResults: [{ ParsedText: 'TOTAL 10,00' }],
+        }),
+      });
+
+      const s = new OcrService();
+      await s.extractTextFromImageViaOcrspace(
+        '/uploads/user-abc-123/secret-receipt.jpg',
+      );
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [, init] = fetchMock.mock.calls[0];
+      const form = init.body as FormData;
+      // Inspect form fields
+      const fields = [...form.entries()].map(([k, v]) => ({
+        key: k,
+        valueType: v instanceof Blob ? 'blob' : typeof v,
+        stringValue: typeof v === 'string' ? v : null,
+      }));
+      // Flags OCR.space permitidas
+      expect(fields.find((f) => f.key === 'language')?.stringValue).toBe('spa');
+      expect(fields.find((f) => f.key === 'OCREngine')?.stringValue).toBe('2');
+      expect(fields.find((f) => f.key === 'scale')?.stringValue).toBe('true');
+      expect(fields.find((f) => f.key === 'detectOrientation')?.stringValue).toBe('true');
+      // file é Blob
+      expect(fields.find((f) => f.key === 'file')?.valueType).toBe('blob');
+      // Nenhum campo com userId/email/receiptId/path
+      const forbidden = ['userId', 'user_id', 'email', 'receiptId', 'receipt_id', 'imagePath', 'path'];
+      for (const fb of forbidden) {
+        expect(fields.find((f) => f.key === fb)).toBeUndefined();
+      }
+      // filename genérico, não contém o path real do upload
+      const fileEntry = [...form.entries()].find(([k]) => k === 'file');
+      const [, fileValue] = fileEntry!;
+      expect((fileValue as File).name).toBe('receipt.jpg');
+      expect((fileValue as File).name).not.toContain('user-abc-123');
+      expect((fileValue as File).name).not.toContain('secret');
+      // Header apikey carrega a key — mas NUNCA no body/query
+      expect(init.headers?.apikey).toBe('test-key-abc');
+    });
+
+    it('retorna text + timings quando sucesso', async () => {
+      process.env.OCRSPACE_API_KEY = 'k';
+      readFileMock.mockResolvedValue(Buffer.from('img'));
+      fetchMock.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ParsedResults: [{ ParsedText: 'line1' }, { ParsedText: 'line2' }],
+        }),
+      });
+      const s = new OcrService();
+      const r = await s.extractTextFromImageViaOcrspace('/tmp/r.jpg');
+      expect(r.text).toBe('line1\nline2');
+      expect(r.timings.totalMs).toBeGreaterThanOrEqual(0);
+    });
+
+    it('throws em HTTP error (relança pro caller fallback-do-fallback)', async () => {
+      process.env.OCRSPACE_API_KEY = 'k';
+      readFileMock.mockResolvedValue(Buffer.from('img'));
+      fetchMock.mockResolvedValue({
+        ok: false,
+        status: 429,
+        json: async () => ({
+          IsErroredOnProcessing: true,
+          ErrorMessage: ['Rate limit exceeded'],
+        }),
+      });
+      const s = new OcrService();
+      await expect(
+        s.extractTextFromImageViaOcrspace('/tmp/r.jpg'),
+      ).rejects.toThrow(/Rate limit exceeded/);
     });
   });
 });
