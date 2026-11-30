@@ -87,7 +87,12 @@ describe('computeIsStale', () => {
 });
 
 describe('resolveIsStale (Sprint 226 AJUSTE P1)', () => {
-  const now = new Date('2026-11-27T12:00:00Z').getTime();
+  // Sprint 250 fix (S250 PR #244 2026-11-30): timestamps relativos a
+  // Date.now() ao invés de data hardcoded 2026-11-27. resolveIsStale
+  // usa Date.now() internamente — fixture com data fixa virava time-bomb
+  // assim que real clock passava +48h do hardcoded (CI falhou em
+  // 2026-11-30 porque fresh=Nov-26-2:00Z ficou 3d old > 48h threshold).
+  const now = Date.now();
   const fresh = new Date(now - 10 * HOUR_MS);
   const old = new Date(now - 12 * 24 * HOUR_MS); // 12d, Froiz empírico
 
