@@ -26,6 +26,7 @@ import { useLogout } from "@/features/auth/hooks/use-auth";
 import { DisplayPreferencesSection } from "@/features/profile/components/display-preferences-section";
 import { DsrSection } from "@/features/profile/components/dsr-section";
 import { ImportSection } from "@/features/profile/components/import-section";
+import { OcrConsentSection } from "@/features/profile/components/ocr-consent-section";
 import { TwoFactorSection } from "@/features/profile/components/two-factor-section";
 import {
   useProfile,
@@ -255,8 +256,12 @@ export default function PerfilPage() {
       {/* Preferências de visualização (Sprint 44) */}
       <DisplayPreferencesSection profile={profile} />
 
+
       {/* Seguridad — 2FA TOTP (Sprint 99) */}
       <TwoFactorSection />
+
+      {/* GDPR OCR.space consent (Sprint 254 ADR 0057) */}
+      <OcrConsentSection />
 
       {/* Mis datos — GDPR DSR (Sprint 63) */}
       <DsrSection />

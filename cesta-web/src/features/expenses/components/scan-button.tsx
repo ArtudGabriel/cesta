@@ -1,10 +1,12 @@
 "use client";
 
 import { Camera, Loader2, RefreshCw, Upload, X } from "lucide-react";
+import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { useProfile } from "@/features/profile/hooks/use-profile";
 import { useUploadReceipt } from "../hooks/use-expenses";
 
 const MAX_IMAGE_MB = 10;
@@ -17,9 +19,16 @@ const ALLOWED_TYPES = [
 
 export function ScanButton() {
   const upload = useUploadReceipt();
+  const { data: profile } = useProfile();
   const t = useTranslations("expenses.ocr");
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
+
+  // Sprint 254 (ADR 0057) GDPR gate: upload só com consentimento OCR.space
+  // válido. Null = bloqueia pick + submit; CTA aponta pra /perfil onde
+  // user grants via toggle (ocrConsent=true → updateProfile).
+  const consentMissing =
+    profile !== undefined && !profile.ocrConsentGrantedAt;
 
   // Sprint 176 — preview step entre pick file e submit. User vê thumbnail
   // + decide Enviar/Cancelar. Antes mutate disparava imediato onChange
@@ -169,45 +178,58 @@ export function ScanButton() {
         </div>
       )}
 
-      <div className="flex gap-2">
-        <input
-          ref={cameraRef}
-          type="file"
-          accept="image/jpeg,image/png,image/webp,image/heic"
-          capture="environment"
-          onChange={handleFile}
-          className="hidden"
-        />
-        <input
-          ref={galleryRef}
-          type="file"
-          accept="image/jpeg,image/png,image/webp,image/heic"
-          onChange={handleFile}
-          className="hidden"
-        />
-        <Button
-          className="flex-1 min-h-[44px]"
-          onClick={() => cameraRef.current?.click()}
-          disabled={busy}
-          aria-label={t("scanCta")}
+      {consentMissing ? (
+        <div
+          className="rounded-card border border-border bg-surface p-3 text-sm text-muted"
+          data-testid="scan-button-consent-missing"
         >
-          {busy ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Camera className="h-4 w-4" />
-          )}
-          {t("scanCta")}
-        </Button>
-        <Button
-          variant="secondary"
-          onClick={() => galleryRef.current?.click()}
-          disabled={busy}
-          aria-label={t("uploadCta")}
-          className="min-h-[44px] min-w-[44px]"
-        >
-          <Upload className="h-4 w-4" />
-        </Button>
-      </div>
+          <p className="font-medium text-ink">{t("consentRequiredTitle")}</p>
+          <p className="mt-1">{t("consentRequiredBody")}</p>
+          <Button variant="secondary" asChild className="mt-2">
+            <Link href="/perfil#ocr-consent">{t("consentRequiredCta")}</Link>
+          </Button>
+        </div>
+      ) : (
+        <div className="flex gap-2">
+          <input
+            ref={cameraRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/heic"
+            capture="environment"
+            onChange={handleFile}
+            className="hidden"
+          />
+          <input
+            ref={galleryRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/heic"
+            onChange={handleFile}
+            className="hidden"
+          />
+          <Button
+            className="flex-1 min-h-[44px]"
+            onClick={() => cameraRef.current?.click()}
+            disabled={busy}
+            aria-label={t("scanCta")}
+          >
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Camera className="h-4 w-4" />
+            )}
+            {t("scanCta")}
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => galleryRef.current?.click()}
+            disabled={busy}
+            aria-label={t("uploadCta")}
+            className="min-h-[44px] min-w-[44px]"
+          >
+            <Upload className="h-4 w-4" />
+          </Button>
+        </div>
+      )}
 
       {busy && (
         <div

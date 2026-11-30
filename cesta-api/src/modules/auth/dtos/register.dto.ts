@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsEmail,
   IsIn,
   IsOptional,
@@ -38,4 +39,18 @@ export class RegisterDto {
   @IsOptional()
   @IsIn(['es', 'pt-BR'])
   locale?: 'es' | 'pt-BR';
+
+  /**
+   * Sprint 254 (ADR 0057) — consent OCR.space prod (GDPR art.6).
+   * true no register → grava `ocrConsentGrantedAt = now()` imediatamente.
+   * false/omit → user pode consentir depois em `/perfil` (upload bloqueado
+   * até consentir).
+   */
+  @ApiPropertyOptional({
+    description:
+      'Consentimento OCR.space (GDPR). true aprova; omit/false → user consente depois.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  ocrConsent?: boolean;
 }

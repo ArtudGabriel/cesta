@@ -21,6 +21,10 @@ export interface Profile {
   // S99: optional pois backend < S99 (Render stuck) não emite o campo. UI
   // esconde /perfil Seguridad enquanto undefined (feature detection runtime).
   twoFactorEnabled?: boolean;
+  // Sprint 254 (ADR 0057): consentimento OCR.space (GDPR). null = não
+  // concedido → bloqueia upload em /gastos. Optional pois backend pré-S254
+  // não emite.
+  ocrConsentGrantedAt?: string | null;
   createdAt: string;
 }
 
@@ -34,4 +38,6 @@ export interface UpdateProfilePayload {
   sortUnitPreference?: SortUnitPreference;
   nutriSortEnabled?: boolean;
   nutriHealthyOnly?: boolean;
+  // Sprint 254 (ADR 0057): grant (true) seta timestamp; revoke (false) zera.
+  ocrConsent?: boolean;
 }

@@ -35,6 +35,10 @@ export interface CreateUserInput {
   passwordHash: string;
   name?: string;
   locale?: string;
+  // Sprint 254 (ADR 0057): consent OCR.space concedido já no register.
+  // Default false → ocrConsentGrantedAt stays null; upload /gastos
+  // bloqueado até `/perfil` grant.
+  ocrConsent?: boolean;
 }
 
 @Injectable()
@@ -119,6 +123,7 @@ export class UsersService {
       passwordHash: input.passwordHash,
       name: input.name ?? null,
       locale: input.locale ?? 'es',
+      ocrConsentGrantedAt: input.ocrConsent ? new Date() : null,
     });
   }
 
@@ -142,6 +147,11 @@ export class UsersService {
       data.nutriSortEnabled = dto.nutriSortEnabled;
     if (dto.nutriHealthyOnly !== undefined)
       data.nutriHealthyOnly = dto.nutriHealthyOnly;
+    // Sprint 254 (ADR 0057): grant (true) seta timestamp; revoke (false)
+    // zera. Ausente mantém estado atual.
+    if (dto.ocrConsent !== undefined) {
+      data.ocrConsentGrantedAt = dto.ocrConsent ? new Date() : null;
+    }
 
     if (Object.keys(data).length === 0) {
       const current = await this.findById(userId);

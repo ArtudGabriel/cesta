@@ -53,6 +53,9 @@ export const buildRegisterSchema = (messages: {
       confirmPassword: z.string().max(128),
       name: z.string().max(120).optional(),
       locale: z.enum(["es", "pt-BR"]).optional(),
+      // Sprint 254 (ADR 0057) — consentimento OCR.space opt-in no
+      // register. default false → user pode consentir depois em /perfil.
+      ocrConsent: z.boolean().optional(),
     })
     .refine((data) => Boolean(data.email || data.phone), {
       message: "Informe email ou telefone",

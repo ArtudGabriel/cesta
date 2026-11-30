@@ -63,6 +63,14 @@ export class UserResponseDto {
   })
   twoFactorEnabled: boolean;
 
+  @ApiProperty({
+    type: Date,
+    nullable: true,
+    description:
+      'Sprint 254 (ADR 0057): consentimento OCR.space concedido (GDPR art.6). null = não concedido · bloqueia upload /gastos.',
+  })
+  ocrConsentGrantedAt: Date | null;
+
   @ApiProperty()
   createdAt: Date;
 
@@ -88,6 +96,7 @@ export class UserResponseDto {
     dto.cookiesAcceptedAt = user.cookiesAcceptedAt;
     dto.emailVerifiedAt = user.emailVerifiedAt;
     dto.twoFactorEnabled = user.twoFactorEnabled;
+    dto.ocrConsentGrantedAt = user.ocrConsentGrantedAt;
     dto.createdAt = user.createdAt;
     return dto;
   }

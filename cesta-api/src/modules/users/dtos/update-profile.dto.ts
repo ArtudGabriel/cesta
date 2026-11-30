@@ -53,4 +53,17 @@ export class UpdateProfileDto {
   @IsOptional()
   @IsBoolean()
   nutriHealthyOnly?: boolean;
+
+  /**
+   * Sprint 254 (ADR 0057) — GDPR OCR.space consentimento.
+   * true  → grava `ocrConsentGrantedAt = now()`.
+   * false → revoga (seta null); bloqueia upload /gastos até reaprovar.
+   */
+  @ApiPropertyOptional({
+    description:
+      'Consentimento OCR.space (GDPR art.6). true = aprova; false = revoga.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  ocrConsent?: boolean;
 }

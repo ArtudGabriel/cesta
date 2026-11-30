@@ -77,7 +77,9 @@
       "passwordMismatch": "Las contraseñas no coinciden",
       "submit": "Crear cuenta",
       "hasAccount": "¿Ya tienes cuenta?",
-      "login": "Iniciar sesión"
+      "login": "Iniciar sesión",
+      "ocrConsentLabel": "Autorizo el envío de fotos de tickets a OCR.space (EE.UU.) para lectura automática de total y fecha. Puedo revocar en Perfil.",
+      "ocrConsentLink": "Más información"
     },
     "verifyEmail": {
       "title": "Confirmando tu email",
@@ -425,6 +427,16 @@
     "saveName": "Guardar",
     "cancelEditName": "Cancelar",
     "localeHint": "La traducción se aplicará en breve.",
+    "ocrConsent": {
+      "title": "Lectura de tickets",
+      "heading": "Autorización OCR.space",
+      "body": "Para leer el total y la fecha de tus tickets enviamos la foto a OCR.space (EE.UU.). Tu nombre, email y datos de perfil nunca salen del servidor de Cesta.",
+      "statusGranted": "Autorizado el {date}",
+      "statusMissing": "Aún no autorizado · el escaneo está deshabilitado",
+      "grantCta": "Autorizar",
+      "revokeCta": "Autorizado",
+      "learnMore": "Más información"
+    },
     "dietary": {
       "title": "Mis restricciones dietéticas",
       "subtitle": "Se aplicarán como filtro inicial en la búsqueda"
@@ -730,7 +742,10 @@
       "rateLimited": "Has subido demasiados tickets. Intenta en 1 hora.",
       "sendCta": "Enviar",
       "cancelCta": "Cancelar",
-      "retryCta": "Reintentar"
+      "retryCta": "Reintentar",
+      "consentRequiredTitle": "Autorización necesaria",
+      "consentRequiredBody": "Para leer tus tickets usamos OCR.space (EE.UU.). Necesitamos tu permiso antes de enviar la foto.",
+      "consentRequiredCta": "Autorizar en Perfil"
     },
     "edit": {
       "itemsHeading": "Productos ({count})",
