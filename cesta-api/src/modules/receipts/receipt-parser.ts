@@ -48,24 +48,63 @@ const QTY_REGEX = /^(\d{1,3}(?:[.,]\d+)?)\s*(?:x|X|\*)\s/;
 const TOTAL_LINE =
   /(?<!sub)(?:t[o0g]tal|t[1i]tal|totai|importe\s+t[o0]tal)(?!idad)\b[^0-9]*?(\d{1,4}[.,]\d{2})/i;
 
-// Sprint 250 (ADR 0053 + Boss probe 2026-11-30 PR #240): fallback chain.
-// Probe rawText mostrou que 5/8 tickets reais têm o total no texto mas
-// não casam TOTAL_LINE porque label é:
-//   - "IMPORTE: 17,07 EUR" (Carrefour sozinho sem "TOTAL" na label)
-//   - "sintal:" (OCR garblou "Total:" em Froiz — T→s, o→i)
-// Boss direction: "regex TOTAL/IMPORTE/TOTAL A PAGAR/*Total:,
-// formato '3,50 Eur.'".
+// Sprint 250 (ADR 0053 + Boss probe 2026-11-30 PR #240 · decisão A
+// 2026-11-30 expandida): fallback chain em `detectTotal`:
+//   (1) TOTAL_LINE strict (TOTAL, TOTAL A PAGAR, IMPORTE TOTAL).
+//   (2) TOTAL_NOISY_LINE: "sintal:" / "cintal:" (Tesseract garblou
+//       "Total:" em Froiz amassado).
+//   (3) PAYMENT lines MAX: coleta todos os matches de TARJETA / IMPORTE
+//       / EFECTIVO / ENTREGA e escolhe o MAIOR valor. Em pagamento
+//       single-method o payment line carrega o mesmo valor do TOTAL;
+//       em split, o maior tende a ser o total (ou o valor principal).
+//   (4) Exclui qualquer linha contendo SUBTOTAL / BASE / CUOTA (base
+//       imponible, cuota IVA, subtotal parcial).
 //
-// IMPORTE_LINE: casa `IMPORTE:` standalone. Negative lookahead evita
-// re-casar "IMPORTE TOTAL" (já coberto por TOTAL_LINE acima — evita
-// double-count). Tolera `:`, `.`, `-` ou whitespace entre label e número.
-const IMPORTE_LINE =
-  /\bimporte\b(?!\s+t[o0]tal)(?!idad)[^0-9]{0,15}(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
-// TOTAL_NOISY: Tesseract confunde letras iniciais em "Total:" sob papel
-// amassado. Observado no corpus: "sintal:" (Froiz amassado). Lista
-// explícita (zero false positive do tipo "frontal", "mortal" etc).
+// Linhas reais observadas no corpus 2026-11-30 (8 tickets reais):
+//   - "TARJETA BANCARIA 35,16"            ← Mercadona (ticket 2)
+//   - "Tarjetas: — 3,50 Eur."              ← Froiz (ticket 3)
+//   - "OTARIETA TER 3,50 Eur."             ← Froiz garbled (ticket 3)
+//   - "IMPORTE: 17,07 EUR"                 ← Carrefour (ticket 1)
+//   - "sintal: 5,50 Eur."                  ← Froiz garbled (ticket 7)
+//   - "Entrega: — 5,50 Eur:"               ← Froiz amount tendered (t7)
+//   - "efreos! — 5,18 Eur"                 ← Froiz Efectivo garbled (t6)
+
+// TOTAL_NOISY_LINE: Tesseract confunde letras iniciais em "Total:" sob
+// papel amassado. Observado "sintal:" (Froiz amassado). Lista explícita,
+// zero FP tipo "frontal/mortal".
 const TOTAL_NOISY_LINE =
   /\b(?:sintal|cintal|sintai|cintai)\b[^0-9]*?(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
+
+// TARJETA_LINE: Mercadona "TARJETA BANCARIA 35,16", Froiz "Tarjetas: —
+// 3,50 Eur." + variante OCR "OTARIETA TER" (O-prefixo + "T" lido como
+// "E"/"R"). Aceita tbm "TARJETA TEF" (terminal TEF Froiz).
+const TARJETA_LINE =
+  /\b(?:tarjetas?|otarjetas?|otariet[aer]+)(?:\s+(?:bancaria|tef|ter))?\b[^0-9]{0,20}(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
+// IMPORTE_LINE: "IMPORTE: 17,07 EUR" (Carrefour sozinho). Negative
+// lookahead `(?!\s+t[o0]tal)` evita re-cair quando "IMPORTE TOTAL"
+// já foi capturado pela TOTAL_LINE acima. `(?!idad)` evita IMPORTIDAD.
+const IMPORTE_LINE =
+  /\bimporte\b(?!\s+t[o0]tal)(?!idad)[^0-9]{0,15}(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
+// EFECTIVO_LINE: Froiz "Efectivo: X,XX Eur." Tesseract garbla pra
+// "efreos" em papel amassado. Lista explícita + variante com 'ef' +
+// qualquer letra até Eur (conservador: 'ef' precede, 'Eur' sucede).
+const EFECTIVO_LINE =
+  /\b(?:efectivo|efrectivo|efrecti|efrectos|efreos|efrees|efectos|efres)\b[^0-9]{0,20}(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
+// ENTREGA_LINE: Froiz amount tendered — "Entrega: — 5,50 Eur." (não é
+// delivery charge; nestes tickets casa o total pago em cash). Observado
+// em ticket 7. Idem ENTREGADO verbose.
+const ENTREGA_LINE =
+  /\bentrega(?:do)?\b[^0-9]{0,20}(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
+
+const PAYMENT_LINES = [
+  TARJETA_LINE,
+  IMPORTE_LINE,
+  EFECTIVO_LINE,
+  ENTREGA_LINE,
+];
+
+// Linhas excluídas do fallback MAX (não representam total final).
+const PAYMENT_EXCLUDE_RE = /\b(?:subtotal|base|cuota)\b/i;
 
 export interface ParsedItem {
   rawText: string;
@@ -126,20 +165,42 @@ function detectDate(text: string): Date | null {
 }
 
 function detectTotal(text: string): number | null {
-  // Sprint 250: fallback chain. Procura última ocorrência pra cada
-  // regex em ordem de confiança (TOTAL > IMPORTE > "*Total:" garbled).
-  // Para na primeira que casa — garante que label mais específica vence.
+  // Sprint 250 Boss decisão A 2026-11-30: coleta candidatos de TODAS
+  // as regex (TOTAL strict + TOTAL noisy + payment lines) e escolhe o
+  // MAIOR. Observado em ticket 2 (Mercadona): TOTAL_LINE casa garbage
+  // "TOTAL A L 2,03." (fragmento OCR da linha SUBTOTAL) e TARJETA
+  // BANCARIA 35,16 tem o valor real. Comparando MAX: 35,16 > 2,03 →
+  // vence o verdadeiro.
+  //
+  // Guard: linhas contendo SUBTOTAL / BASE / CUOTA são ignoradas
+  // em TODAS as regex (SUBTOTAL já tinha lookbehind no TOTAL_LINE;
+  // este guard de linha complementa pros payment fallbacks).
+  //
+  // Em recibos normais (TOTAL 3,24 + TARJETA 3,24): MAX=3,24, mesmo
+  // valor — zero regressão. Em split-pay (TOTAL 10 + TARJETA 7 +
+  // CASH 3): MAX=10 (strict vence). Em payment-only (Carrefour
+  // IMPORTE 17,07): MAX=17,07 (fallback vence).
   const lines = text.split(/\r?\n/);
-  for (const regex of [TOTAL_LINE, IMPORTE_LINE, TOTAL_NOISY_LINE]) {
-    for (let i = lines.length - 1; i >= 0; i -= 1) {
-      const m = lines[i].match(regex);
+  const isValid = (n: number) =>
+    Number.isFinite(n) && n > 0 && n < 100000;
+
+  const candidates: number[] = [];
+  for (const line of lines) {
+    if (PAYMENT_EXCLUDE_RE.test(line)) continue;
+    for (const regex of [
+      TOTAL_LINE,
+      TOTAL_NOISY_LINE,
+      ...PAYMENT_LINES,
+    ]) {
+      const m = line.match(regex);
       if (m) {
         const n = toNumber(m[1]);
-        if (Number.isFinite(n) && n > 0 && n < 100000) return n;
+        if (isValid(n)) candidates.push(n);
       }
     }
   }
-  return null;
+  if (candidates.length === 0) return null;
+  return Math.max(...candidates);
 }
 
 function parseItemLine(rawLine: string): ParsedItem | null {

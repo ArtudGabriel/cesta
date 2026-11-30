@@ -85,12 +85,20 @@ const PRICE_END_REGEX = /(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu)?\s*[.\-·]?\s*$/i;
 const DATE_REGEX = /(\d{2})[\/\-.](\d{2})[\/\-.](\d{2,4})/;
 const TOTAL_LINE =
   /(?<!sub)(?:t[o0g]tal|t[1i]tal|totai|importe\s+t[o0]tal)(?!idad)\b[^0-9]*?(\d{1,4}[.,]\d{2})/i;
-// Sprint 250 (Boss probe 2026-11-30 PR #240): fallback chain. Espelha
-// cesta-api/src/modules/receipts/receipt-parser.ts.
-const IMPORTE_LINE =
-  /\bimporte\b(?!\s+t[o0]tal)(?!idad)[^0-9]{0,15}(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
+// Sprint 250 (Boss probe 2026-11-30 PR #240 · decisão A expandida):
+// fallback chain. Espelha cesta-api/src/modules/receipts/receipt-parser.ts.
 const TOTAL_NOISY_LINE =
   /\b(?:sintal|cintal|sintai|cintai)\b[^0-9]*?(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
+const TARJETA_LINE =
+  /\b(?:tarjetas?|otarjetas?|otariet[aer]+)(?:\s+(?:bancaria|tef|ter))?\b[^0-9]{0,20}(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
+const IMPORTE_LINE =
+  /\bimporte\b(?!\s+t[o0]tal)(?!idad)[^0-9]{0,15}(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
+const EFECTIVO_LINE =
+  /\b(?:efectivo|efrectivo|efrecti|efrectos|efreos|efrees|efectos|efres)\b[^0-9]{0,20}(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
+const ENTREGA_LINE =
+  /\bentrega(?:do)?\b[^0-9]{0,20}(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
+const PAYMENT_LINES = [TARJETA_LINE, IMPORTE_LINE, EFECTIVO_LINE, ENTREGA_LINE];
+const PAYMENT_EXCLUDE_RE = /\b(?:subtotal|base|cuota)\b/i;
 
 function toNumber(raw) {
   return parseFloat(raw.replace(/\./g, '').replace(',', '.'));
@@ -107,18 +115,22 @@ function detectDate(text) {
   return Number.isNaN(dt.getTime()) ? null : dt.toISOString().slice(0, 10);
 }
 function detectTotal(text) {
-  // Sprint 250: fallback chain (TOTAL > IMPORTE > "*Total:" garbled).
+  // Sprint 250 Boss decisão A 2026-11-30: MAX across TOTAL + payment.
   const lines = text.split(/\r?\n/);
-  for (const regex of [TOTAL_LINE, IMPORTE_LINE, TOTAL_NOISY_LINE]) {
-    for (let i = lines.length - 1; i >= 0; i -= 1) {
-      const m = lines[i].match(regex);
+  const isValid = (n) => Number.isFinite(n) && n > 0 && n < 100000;
+  const candidates = [];
+  for (const line of lines) {
+    if (PAYMENT_EXCLUDE_RE.test(line)) continue;
+    for (const re of [TOTAL_LINE, TOTAL_NOISY_LINE, ...PAYMENT_LINES]) {
+      const m = line.match(re);
       if (m) {
         const n = toNumber(m[1]);
-        if (Number.isFinite(n) && n > 0 && n < 100000) return n;
+        if (isValid(n)) candidates.push(n);
       }
     }
   }
-  return null;
+  if (candidates.length === 0) return null;
+  return Math.max(...candidates);
 }
 function countItems(text) {
   let n = 0;
