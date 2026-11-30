@@ -278,39 +278,52 @@ test('null/empty → null', () => {
   assert.equal(normalizeBrandForMatch('   '), null);
 });
 
-console.log('\nsizeMatchEff — Sprint 248c RC1 multipack total match');
-test('Mercadona pkg=3.96L (pack=1) == DIA "12 x 330 ml" (pack=12)', () => {
-  // Mercadona "Refresco Coca-Cola zero azúcar" pkg=3.96 LITER →
-  // sizeFromDb {value:3960, unit:'ml', pack:1}. DIA "Coca-Cola zero 12 x
-  // 330 ml" → parseSize {value:330, unit:'ml', pack:12}. Pré-fix falhava
-  // (value diff); pós-fix bate pelo total 3960 == 330*12.
+console.log('\nsizeMatchEff — Sprint 255 (ADR 0058) pack-strict');
+// Boss S252 relink prod (PITR 2026-11-30T14:38:55Z) desfez 13 pares
+// pack×unidade criados pela simetria S248c. ADR 0058 reverte simetria:
+// pack casa só com pack mesma contagem + unit; unidade casa só com
+// unidade. Fixtures obrigatórios ADR 0058 §Definition of Done.
+test('ADR 0058: "Refresco Coca-Cola 2,5 L" (pack=null) × "Coca-Cola 2 × 1,25 L" → no-match', () => {
+  const a = { name: 'Refresco Coca-Cola 2,5 L', packageSize: 2.5, packageUnit: 'LITER' };
+  const b = { name: 'Coca-Cola 2 x 1,25 L', packageSize: 1.25, packageUnit: 'LITER' };
+  assert.equal(sizeMatchEff(a, b), false);
+});
+test('ADR 0058: "Coca-Cola Zero 330 ml" (pack=null) × "Coca-Cola Zero 12 × 330 ml" → no-match', () => {
+  const a = { name: 'Coca-Cola Zero 330 ml', packageSize: 330, packageUnit: 'MILLILITER' };
+  const b = { name: 'Coca-Cola Zero 12 x 330 ml', packageSize: 330, packageUnit: 'MILLILITER' };
+  assert.equal(sizeMatchEff(a, b), false);
+});
+test('ADR 0058: "Coca-Cola Zero 12 × 330 ml" DIA × "Coca-Cola Zero 12 × 330 ml" Mercadona → match', () => {
+  // Ambos packs explícitos + packCount + size unitário iguais → canônico.
+  const a = { name: 'Coca-Cola Zero 12 x 330 ml', packageSize: 330, packageUnit: 'MILLILITER' };
+  const b = { name: 'Coca-Cola Zero 12 x 330 ml', packageSize: 330, packageUnit: 'MILLILITER' };
+  assert.equal(sizeMatchEff(a, b), true);
+});
+test('S252 regression: Mercadona pkg=3.96L (DB volume total, pack=null) × DIA "12 x 330 ml" (pack=12) → no-match (pré-S255 matched)', () => {
+  // Esse par representa o falso positivo S248c. Mercadona grava volume
+  // total do pack (3.96L) mas sem packCount; DIA explicita "12 x 330".
+  // Pack-strict: um lado tem pack=null/1, outro pack=12 → sizes value
+  // diferentes (3960 vs 330) → no-match.
   const a = { name: 'Refresco Coca-Cola zero azúcar', packageSize: 3.96, packageUnit: 'LITER' };
   const b = { name: 'Coca-Cola zero 12 x 330 ml', packageSize: 330, packageUnit: 'MILLILITER' };
-  assert.equal(sizeMatchEff(a, b), true);
+  assert.equal(sizeMatchEff(a, b), false);
 });
-test('Mercadona pkg=4L (pack=1) == DIA "2 x 2 L" (pack=2)', () => {
-  const a = { name: 'Refresco Coca-Cola', packageSize: 4, packageUnit: 'LITER' };
-  const b = { name: 'Coca-Cola 2 x 2 L', packageSize: 2, packageUnit: 'LITER' };
-  assert.equal(sizeMatchEff(a, b), true);
-});
-test('canonical same pack: "2 L" (pack=1) == "2 L" (pack=1) continua match', () => {
+test('canonical unidade: "2 L" (pack=1) == "2 L" (pack=1) continua match', () => {
   const a = { name: 'Coca-Cola 2 L', packageSize: 2, packageUnit: 'LITER' };
   const b = { name: 'Pepsi 2 L', packageSize: 2, packageUnit: 'LITER' };
   assert.equal(sizeMatchEff(a, b), true);
 });
-test('ambos pack>1 com counts diferentes NÃO casam (evita falso positivo)', () => {
-  // 2×500g (pack=2 value=500) == 4×250g (pack=4 value=250)? NÃO — scope
-  // estrito: apenas UM lado pack=1 permite total match.
+test('ambos pack>1 com counts diferentes NÃO casam', () => {
   const a = { name: 'Produto 2 x 500 g', packageSize: 500, packageUnit: 'GRAM' };
   const b = { name: 'Produto 4 x 250 g', packageSize: 250, packageUnit: 'GRAM' };
   assert.equal(sizeMatchEff(a, b), false);
 });
-test('units diferentes NÃO casam mesmo que total bata (ml != g)', () => {
+test('units diferentes NÃO casam (ml != g)', () => {
   const a = { name: 'A', packageSize: 1000, packageUnit: 'GRAM' };
   const b = { name: 'B 10 x 100 ml', packageSize: 100, packageUnit: 'MILLILITER' };
   assert.equal(sizeMatchEff(a, b), false);
 });
-test('size null em algum lado → false (regressão — pré-S248c)', () => {
+test('size null em algum lado → false', () => {
   const a = { name: 'sem size', packageSize: null, packageUnit: null };
   const b = { name: 'Coca 2 L', packageSize: 2, packageUnit: 'LITER' };
   assert.equal(sizeMatchEff(a, b), false);
