@@ -136,3 +136,58 @@ describe('parseReceipt — Sprint 247 Froiz/Mercadona/DIA fixtures', () => {
     expect(parsed.items).toEqual([]);
   });
 });
+
+describe('parseReceipt — Sprint 250 fallback chain (Boss probe PR #240)', () => {
+  it('IMPORTE standalone (Carrefour sem "TOTAL" label) extrai total', () => {
+    const raw = [
+      'CARREFOUR MARKET',
+      '29/11/2026',
+      'PAN                      1,20',
+      '4 ART. TOTAL A Pi e ,07', // linha TOTAL A PAGAR destruída
+      'IMPORTE: 17,07 EUR',
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBe(17.07);
+  });
+
+  it('IMPORTE TOTAL continua indo via TOTAL_LINE (não duplo-capturado)', () => {
+    const raw = [
+      'DIA',
+      '24/11/2026',
+      'IMPORTE TOTAL           12,50',
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBe(12.5);
+  });
+
+  it('"sintal:" (OCR garblou "Total:" em Froiz amassado) extrai total', () => {
+    const raw = [
+      'FROIZ',
+      '21/11/2026',
+      'Pan                       1,10 Eur.',
+      'sintal: 5,50 Eur.',
+      'Tarjetas: 5,50 Eur.',
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBe(5.5);
+  });
+
+  it('TOTAL strict ganha prioridade sobre IMPORTE e noisy fallback', () => {
+    const raw = [
+      'Mercadona',
+      '24/11/2026',
+      'IMPORTE: 99,99 EUR', // fallback wrong
+      'TOTAL                    3,24 €',
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBe(3.24);
+  });
+
+  it('IMPORTIDAD (noise) NÃO casa IMPORTE fallback', () => {
+    const raw = [
+      'IMPORTIDAD: 99,99',
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBeNull();
+  });
+});

@@ -48,6 +48,25 @@ const QTY_REGEX = /^(\d{1,3}(?:[.,]\d+)?)\s*(?:x|X|\*)\s/;
 const TOTAL_LINE =
   /(?<!sub)(?:t[o0g]tal|t[1i]tal|totai|importe\s+t[o0]tal)(?!idad)\b[^0-9]*?(\d{1,4}[.,]\d{2})/i;
 
+// Sprint 250 (ADR 0053 + Boss probe 2026-11-30 PR #240): fallback chain.
+// Probe rawText mostrou que 5/8 tickets reais têm o total no texto mas
+// não casam TOTAL_LINE porque label é:
+//   - "IMPORTE: 17,07 EUR" (Carrefour sozinho sem "TOTAL" na label)
+//   - "sintal:" (OCR garblou "Total:" em Froiz — T→s, o→i)
+// Boss direction: "regex TOTAL/IMPORTE/TOTAL A PAGAR/*Total:,
+// formato '3,50 Eur.'".
+//
+// IMPORTE_LINE: casa `IMPORTE:` standalone. Negative lookahead evita
+// re-casar "IMPORTE TOTAL" (já coberto por TOTAL_LINE acima — evita
+// double-count). Tolera `:`, `.`, `-` ou whitespace entre label e número.
+const IMPORTE_LINE =
+  /\bimporte\b(?!\s+t[o0]tal)(?!idad)[^0-9]{0,15}(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
+// TOTAL_NOISY: Tesseract confunde letras iniciais em "Total:" sob papel
+// amassado. Observado no corpus: "sintal:" (Froiz amassado). Lista
+// explícita (zero false positive do tipo "frontal", "mortal" etc).
+const TOTAL_NOISY_LINE =
+  /\b(?:sintal|cintal|sintai|cintai)\b[^0-9]*?(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
+
 export interface ParsedItem {
   rawText: string;
   normalizedName: string;
@@ -107,11 +126,18 @@ function detectDate(text: string): Date | null {
 }
 
 function detectTotal(text: string): number | null {
-  // Procura última ocorrência de "TOTAL ... preço"
+  // Sprint 250: fallback chain. Procura última ocorrência pra cada
+  // regex em ordem de confiança (TOTAL > IMPORTE > "*Total:" garbled).
+  // Para na primeira que casa — garante que label mais específica vence.
   const lines = text.split(/\r?\n/);
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const m = lines[i].match(TOTAL_LINE);
-    if (m) return toNumber(m[1]);
+  for (const regex of [TOTAL_LINE, IMPORTE_LINE, TOTAL_NOISY_LINE]) {
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const m = lines[i].match(regex);
+      if (m) {
+        const n = toNumber(m[1]);
+        if (Number.isFinite(n) && n > 0 && n < 100000) return n;
+      }
+    }
   }
   return null;
 }

@@ -85,6 +85,12 @@ const PRICE_END_REGEX = /(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu)?\s*[.\-·]?\s*$/i;
 const DATE_REGEX = /(\d{2})[\/\-.](\d{2})[\/\-.](\d{2,4})/;
 const TOTAL_LINE =
   /(?<!sub)(?:t[o0g]tal|t[1i]tal|totai|importe\s+t[o0]tal)(?!idad)\b[^0-9]*?(\d{1,4}[.,]\d{2})/i;
+// Sprint 250 (Boss probe 2026-11-30 PR #240): fallback chain. Espelha
+// cesta-api/src/modules/receipts/receipt-parser.ts.
+const IMPORTE_LINE =
+  /\bimporte\b(?!\s+t[o0]tal)(?!idad)[^0-9]{0,15}(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
+const TOTAL_NOISY_LINE =
+  /\b(?:sintal|cintal|sintai|cintai)\b[^0-9]*?(\d{1,4}[.,]\d{2})\s*(?:€|eur|eu|e\b)?/i;
 
 function toNumber(raw) {
   return parseFloat(raw.replace(/\./g, '').replace(',', '.'));
@@ -101,10 +107,16 @@ function detectDate(text) {
   return Number.isNaN(dt.getTime()) ? null : dt.toISOString().slice(0, 10);
 }
 function detectTotal(text) {
+  // Sprint 250: fallback chain (TOTAL > IMPORTE > "*Total:" garbled).
   const lines = text.split(/\r?\n/);
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const m = lines[i].match(TOTAL_LINE);
-    if (m) return toNumber(m[1]);
+  for (const regex of [TOTAL_LINE, IMPORTE_LINE, TOTAL_NOISY_LINE]) {
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const m = lines[i].match(regex);
+      if (m) {
+        const n = toNumber(m[1]);
+        if (Number.isFinite(n) && n > 0 && n < 100000) return n;
+      }
+    }
   }
   return null;
 }
