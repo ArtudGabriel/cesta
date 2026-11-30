@@ -54,6 +54,11 @@ test-fixtures/ocr/*.webp
 test-fixtures/ocr/*.heic
 test-fixtures/ocr/*.pdf
 
+# Tesseract.js downloaded training data (criado em cwd no primeiro run
+# · ~3.3MB · recriável via download automático da lib).
+spa.traineddata
+*.traineddata
+
 # Memory + local claude settings (per-dev)
 .claude/local/
 
