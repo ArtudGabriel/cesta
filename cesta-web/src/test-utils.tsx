@@ -29,6 +29,7 @@ export function mockAuthUser(overrides: Partial<AuthUser> = {}): AuthUser {
     cookiesAcceptedAt: null,
     emailVerifiedAt: null,
     twoFactorEnabled: false,
+    ocrConsentGrantedAt: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     ...overrides,
   };

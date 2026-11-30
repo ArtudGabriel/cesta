@@ -22,9 +22,10 @@ export interface Profile {
   // esconde /perfil Seguridad enquanto undefined (feature detection runtime).
   twoFactorEnabled?: boolean;
   // Sprint 254 (ADR 0057): consentimento OCR.space (GDPR). null = não
-  // concedido → bloqueia upload em /gastos. Optional pois backend pré-S254
-  // não emite.
-  ocrConsentGrantedAt?: string | null;
+  // concedido → bloqueia upload em /gastos. Required nullable (match
+  // UserResponseDto generated da API; backend pós-S254 sempre emite
+  // o campo, null quando não concedido).
+  ocrConsentGrantedAt: string | null;
   createdAt: string;
 }
 
