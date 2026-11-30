@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import sharp from 'sharp';
 import { createWorker, PSM, type Worker as TesseractWorker } from 'tesseract.js';
@@ -72,6 +73,19 @@ export interface OcrResult {
     psm: OcrPsm;
   };
 }
+
+/**
+ * Sprint 254 (ADR 0057): OCR.space API free tier fallback.
+ * Payload outbound limitado a `file` + flags OCR.space (language, OCREngine,
+ * scale, detectOrientation). ZERO userId/email/receiptId/metadata — spec
+ * `ocr.service.spec.ts § payload-no-pii` cobre.
+ */
+export interface OcrspaceResult {
+  text: string;
+  timings: { totalMs: number };
+}
+
+const OCRSPACE_API_URL = 'https://api.ocr.space/parse/image';
 
 /**
  * Sprint 250 hotfix (Reviewer S250 CI failure): lê só env, sem param
@@ -227,6 +241,58 @@ export class OcrService implements OnModuleDestroy {
         throw err;
       });
     return this.workerPromise;
+  }
+
+  /**
+   * Sprint 254 (ADR 0057): OCR.space fallback. Lê `OCRSPACE_API_KEY` do
+   * env a cada chamada (não cacheia) pra permitir rotação de key sem
+   * reboot. Payload outbound estrito: `file` + 4 flags OCR.space.
+   * NUNCA inclui userId/email/receiptId/metadata — unit test cobre.
+   *
+   * Erros (401/429/5xx/timeout/rede) são relançados; caller decide
+   * fallback-do-fallback (ReceiptsProcessor volta pro resultado Tesseract
+   * que já tinha).
+   */
+  isOcrspaceConfigured(): boolean {
+    return !!process.env.OCRSPACE_API_KEY?.trim();
+  }
+
+  async extractTextFromImageViaOcrspace(
+    imagePath: string,
+  ): Promise<OcrspaceResult> {
+    const apiKey = process.env.OCRSPACE_API_KEY?.trim();
+    if (!apiKey) {
+      throw new Error('OCRSPACE_API_KEY not configured');
+    }
+    const start = Date.now();
+    const buf = await readFile(imagePath);
+    const form = new FormData();
+    // Flags OCR.space apenas. Zero PII.
+    form.append('language', 'spa');
+    form.append('OCREngine', '2');
+    form.append('scale', 'true');
+    form.append('detectOrientation', 'true');
+    // Blob + filename genérico; filename NUNCA é o imagePath real
+    // (poderia carregar userId do path upload) — hardcoded "receipt.jpg".
+    form.append('file', new Blob([buf]), 'receipt.jpg');
+    const res = await fetch(OCRSPACE_API_URL, {
+      method: 'POST',
+      headers: { apikey: apiKey },
+      body: form,
+    });
+    const data = (await res.json()) as {
+      IsErroredOnProcessing?: boolean;
+      ErrorMessage?: string[];
+      ParsedResults?: Array<{ ParsedText?: string }>;
+    };
+    if (!res.ok || data.IsErroredOnProcessing) {
+      const msg = data.ErrorMessage?.join('; ') ?? `HTTP ${res.status}`;
+      throw new Error(`OCR.space failed: ${msg}`);
+    }
+    const text = (data.ParsedResults ?? [])
+      .map((r) => r.ParsedText ?? '')
+      .join('\n');
+    return { text, timings: { totalMs: Date.now() - start } };
   }
 
   async onModuleDestroy(): Promise<void> {
