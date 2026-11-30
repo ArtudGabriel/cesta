@@ -136,3 +136,145 @@ describe('parseReceipt — Sprint 247 Froiz/Mercadona/DIA fixtures', () => {
     expect(parsed.items).toEqual([]);
   });
 });
+
+describe('parseReceipt — Sprint 250 fallback chain (Boss decisão A 2026-11-30 PR #244)', () => {
+  // Cada spec cita linhas REAIS dos 8 tickets no corpus
+  // test-fixtures/ocr/ (probe 2026-11-30 rawText).
+
+  it('Carrefour (ticket 1): "IMPORTE: 17,07 EUR" → 17.07', () => {
+    const raw = [
+      'CARREFOUR MARKET',
+      '29/11/2026',
+      'PAN                      1,20',
+      'y 4 ART. TOTAL A Pi e ,07', // TOTAL A PAGAR destruída pelo OCR
+      'IMPORTE: 17,07 EUR',
+      'Todos los importes. g n EUR EST PIO',
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBe(17.07);
+  });
+
+  it('Mercadona (ticket 2): "TARJETA BANCARIA 35,16" + lixo "TOTAL A L 2,03" → 35.16 (MAX)', () => {
+    const raw = [
+      'MERCADONA S.A.',
+      '16/11/2026 10:22',
+      'SUBTOTAL                 35,16',
+      'TOTAL A L 2,03.', // TOTAL fragmented/garbled → 2,03 é lixo
+      'TARJETA BANCARIA 35,16',
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    // SUBTOTAL filtrado via PAYMENT_EXCLUDE_RE. TOTAL_LINE pega 2,03
+    // da linha garbled. TARJETA_LINE pega 35,16. MAX(2,03 · 35,16) = 35,16.
+    expect(parsed.total).toBe(35.16);
+  });
+
+  it('Froiz (ticket 3): "Tarjetas: — 3,50 Eur." → 3.50', () => {
+    const raw = [
+      'FROIZ',
+      '25/11/2026',
+      'Pan                       1,00 Eur.',
+      'Tarjetas: — 3,50 Eur.',
+      'OTARIETA TER 3,50 Eur.', // garbled 2ª leitura
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBe(3.5);
+  });
+
+  it('Froiz garbled (ticket 6): "efreos! — 5,18 Eur" (Efectivo OCR noise) → 5.18', () => {
+    const raw = [
+      'FROIZ',
+      '13/11/2026',
+      'O efreos! — 5,18 Eur',
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBe(5.18);
+  });
+
+  it('Froiz amassado (ticket 7): "sintal: 5,50 Eur." + 3 payment lines → 5.50', () => {
+    const raw = [
+      'FROIZ',
+      '21/11/2026',
+      'DESCRIPCIÓN CANT. P.V.P. IMPORTE',
+      'Pan 1 5,50 5,50',
+      'sintal: 5,50 Eur.',
+      'Entrega: —* 5,50 Eur:',
+      'Tarjetas: 5,50 Eur. E',
+      'y Base C.INA + Total',
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBe(5.5);
+  });
+
+  it('IMPORTE TOTAL continua indo via TOTAL_LINE (não duplo-capturado)', () => {
+    const raw = [
+      'DIA',
+      '24/11/2026',
+      'IMPORTE TOTAL           12,50',
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBe(12.5);
+  });
+
+  it('TOTAL e TARJETA batem (single-method) → mesmo valor, MAX = valor', () => {
+    const raw = [
+      'Mercadona',
+      '24/11/2026',
+      'TOTAL                    3,24 €',
+      'TARJETA BANCARIA         3,24',
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBe(3.24);
+  });
+
+  it('MAX across TOTAL + payment lines: escolhe maior', () => {
+    const raw = [
+      'FROIZ',
+      '21/11/2026',
+      'Efectivo: 2,00 Eur.',   // split cash
+      'Tarjetas: 3,50 Eur.',    // split card
+      // sem TOTAL label → MAX dos payment = 3,50
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBe(3.5);
+  });
+
+  it('SUBTOTAL NUNCA é usado como fallback payment (guard)', () => {
+    const raw = [
+      'DIA',
+      '24/11/2026',
+      'Leche 1,09',
+      'SUBTOTAL: 1,09 Eur.', // deve ser ignorado
+      // sem TOTAL, sem payment real → null
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBeNull();
+  });
+
+  it('BASE imponible NUNCA é usado como fallback payment (guard)', () => {
+    const raw = [
+      'CARREFOUR',
+      '29/11/2026',
+      'BASE IMPONIBLE: 15,80',
+      'IMPORTE: 17,07 EUR', // esta sim é total → 17,07
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBe(17.07);
+  });
+
+  it('CUOTA IVA NUNCA é usado como fallback payment (guard)', () => {
+    const raw = [
+      'Mercadona',
+      '24/11/2026',
+      'CUOTA IVA: 2,10 Eur.',
+      // sem TOTAL, sem outro payment → null
+    ].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBeNull();
+  });
+
+  it('IMPORTIDAD (noise) NÃO casa IMPORTE fallback', () => {
+    const raw = ['IMPORTIDAD: 99,99'].join('\n');
+    const parsed = parseReceipt(raw);
+    expect(parsed.total).toBeNull();
+  });
+});
