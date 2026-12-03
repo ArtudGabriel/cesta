@@ -4,6 +4,7 @@ import { ImageOff } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
 import { useTranslations } from "next-intl";
+import { shouldUnoptimizeImage } from "@/lib/image-hosts";
 import { cn } from "@/lib/utils";
 
 /**
@@ -74,6 +75,7 @@ export function ProductImage({
       height={height}
       priority={priority}
       sizes={sizes}
+      unoptimized={shouldUnoptimizeImage(src)}
       onError={() => setFailed(true)}
       className={className}
     />

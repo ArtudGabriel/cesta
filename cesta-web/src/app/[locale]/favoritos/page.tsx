@@ -17,6 +17,7 @@ import {
   useRemoveFavorite,
 } from "@/features/favorites/hooks/use-favorites";
 import { useAuthStore } from "@/stores/auth.store";
+import { shouldUnoptimizeImage } from "@/lib/image-hosts";
 import { cn, formatPrice } from "@/lib/utils";
 import { formatUnitPrice } from "@/features/catalog/utils/format-unit-price";
 import { useLocale } from "@/hooks/use-locale";
@@ -319,6 +320,7 @@ export default function FavoritosPage() {
                           width={64}
                           height={64}
                           sizes="64px"
+                          unoptimized={shouldUnoptimizeImage(fav.product.imageUrl)}
                           className="h-full w-full rounded-md object-cover"
                         />
                       ) : (

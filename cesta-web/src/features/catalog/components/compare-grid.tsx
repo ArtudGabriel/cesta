@@ -4,6 +4,7 @@ import { AlertCircle, Check, Leaf, Trophy, X } from "lucide-react";
 import Image from "next/image";
 import { useTranslations } from "next-intl";
 import { useMemo } from "react";
+import { shouldUnoptimizeImage } from "@/lib/image-hosts";
 import { cn, formatPrice } from "@/lib/utils";
 import { formatUnitPrice } from "../utils/format-unit-price";
 import { isHealthyGrade, nutriSortValue } from "./nutri-filters";
@@ -168,6 +169,7 @@ function ProductCompareCard({
           alt={product.name}
           width={80}
           height={80}
+          unoptimized={shouldUnoptimizeImage(product.imageUrl)}
           className="h-20 w-20 flex-shrink-0 rounded-md bg-surface object-contain"
         />
         <div className="min-w-0 flex-1">
@@ -321,6 +323,7 @@ function ProductNutritionCard({
           alt={product.name}
           width={48}
           height={48}
+          unoptimized={shouldUnoptimizeImage(product.imageUrl)}
           className="h-12 w-12 flex-shrink-0 rounded-md bg-surface object-contain"
         />
         <div className="min-w-0 flex-1">

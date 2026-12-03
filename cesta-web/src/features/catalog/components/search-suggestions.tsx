@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Clock, ImageOff, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { shouldUnoptimizeImage } from "@/lib/image-hosts";
 import { formatPrice, cn } from "@/lib/utils";
 import { useFuzzySuggestions } from "../hooks/use-fuzzy-suggestions";
 import { useRecentSearches } from "../hooks/use-recent-searches";
@@ -199,6 +200,7 @@ export function SearchSuggestions({
                           width={40}
                           height={40}
                           sizes="40px"
+                          unoptimized={shouldUnoptimizeImage(item.imageUrl)}
                           className="h-full w-full rounded-md object-cover"
                         />
                       ) : (
