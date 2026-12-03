@@ -5,6 +5,7 @@ import Image from "next/image";
 import { useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
 import { useLocale } from "@/hooks/use-locale";
+import { shouldUnoptimizeImage } from "@/lib/image-hosts";
 import { cn, formatPrice } from "@/lib/utils";
 import { formatUnitPrice } from "../utils/format-unit-price";
 import type { PriceByMarket, Product } from "../types/catalog.types";
@@ -238,6 +239,7 @@ export function CompareMatrix({ products, onRemove }: CompareMatrixProps) {
                         alt={product.name}
                         width={32}
                         height={32}
+                        unoptimized={shouldUnoptimizeImage(product.imageUrl)}
                         className="h-8 w-8 flex-shrink-0 rounded-btn object-cover"
                       />
                     ) : (
@@ -386,6 +388,7 @@ function MatrixMobileCard({
             alt={product.name}
             width={40}
             height={40}
+            unoptimized={shouldUnoptimizeImage(product.imageUrl)}
             className="h-10 w-10 flex-shrink-0 rounded-btn object-cover"
           />
         ) : (

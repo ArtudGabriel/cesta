@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useMemo } from "react";
+import { shouldUnoptimizeImage } from "@/lib/image-hosts";
 import { cn, formatPrice } from "@/lib/utils";
 import { useFeaturedDeals } from "../hooks/use-featured-deals";
 import { DiscountBadge } from "./discount-badge";
@@ -143,6 +144,7 @@ function DealCard({ deal }: { deal: DealEntry }) {
             alt={deal.product.name}
             fill
             sizes="176px"
+            unoptimized={shouldUnoptimizeImage(deal.product.imageUrl)}
             className="object-cover"
           />
         ) : (
