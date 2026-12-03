@@ -10,6 +10,9 @@ const messages = {
     equivalentBlockUnknownBrand: "Marca blanca",
     equivalentBlockCountHint:
       "{count, plural, one {Hay 1 equivalente más} other {Hay # equivalentes más}}",
+    equivalentBlockAlreadyCheapestTitle: "Ya es el más barato",
+    equivalentBlockAlreadyCheapestBody:
+      "{count, plural, =0 {Este producto es el equivalente más barato.} one {Es el más barato · 1 equivalente más caro.} other {Es el más barato · # equivalentes más caros.}}",
   },
 };
 
@@ -124,5 +127,102 @@ describe("<EquivalentBlock>", () => {
     expect(screen.getByText("Marca blanca")).toBeDefined();
     // single outro membro → count hint = 1 outro equivalente.
     expect(screen.getByText("Hay 1 equivalente más")).toBeDefined();
+  });
+
+  // Sprint 253: dois ramos de copy conforme comparação atual vs. cheapest outro.
+  describe("S253 copy ramos atual vs. cheapest", () => {
+    it("ramo cheaper-exists: atual mais caro → copy âmbar + link (comportamento S248a)", () => {
+      const product = makeProduct({
+        equivalentGroupId: "grp_cmp",
+        equivalentCount: 3,
+        cheapestPrice: 1.2,
+        cheapestEquivalent: {
+          price: 0.95,
+          supermarketSlug: "dia",
+          supermarketName: "Dia",
+          brand: "Dia Láctea",
+          productId: "p-equiv",
+        },
+      });
+      renderWithIntl(<EquivalentBlock product={product} />);
+      const block = screen.getByTestId("equivalent-block");
+      expect(block.getAttribute("data-state")).toBe("cheaper-exists");
+      expect(screen.getByText("Equivalente más barato")).toBeDefined();
+      expect(screen.getByText("0,95 €")).toBeDefined();
+      expect(block.querySelector("a")?.getAttribute("href")).toBe(
+        "/es/produto/p-equiv",
+      );
+      // texto de ramo cheapest NÃO aparece.
+      expect(screen.queryByText("Ya es el más barato")).toBeNull();
+    });
+
+    it("ramo already-cheapest: atual mais barato → copy verde sem link", () => {
+      const product = makeProduct({
+        equivalentGroupId: "grp_win",
+        equivalentCount: 3,
+        cheapestPrice: 0.89,
+        cheapestEquivalent: {
+          price: 0.95,
+          supermarketSlug: "dia",
+          supermarketName: "Dia",
+          brand: "Dia Láctea",
+          productId: "p-equiv",
+        },
+      });
+      renderWithIntl(<EquivalentBlock product={product} />);
+      const block = screen.getByTestId("equivalent-block");
+      expect(block.getAttribute("data-state")).toBe("cheapest");
+      expect(block.getAttribute("data-count")).toBe("3");
+      expect(screen.getByText("Ya es el más barato")).toBeDefined();
+      expect(
+        screen.getByText("Es el más barato · 2 equivalentes más caros."),
+      ).toBeDefined();
+      // sem link, sem preço do outro, sem título cheaper-exists.
+      expect(block.querySelector("a")).toBeNull();
+      expect(screen.queryByText("0,95 €")).toBeNull();
+      expect(screen.queryByText("Equivalente más barato")).toBeNull();
+    });
+
+    it("empate currentPrice === cheapest.price → ramo already-cheapest (<=)", () => {
+      const product = makeProduct({
+        equivalentGroupId: "grp_tie",
+        equivalentCount: 2,
+        cheapestPrice: 0.95,
+        cheapestEquivalent: {
+          price: 0.95,
+          supermarketSlug: "dia",
+          supermarketName: "Dia",
+          brand: "Dia Láctea",
+          productId: "p-equiv",
+        },
+      });
+      renderWithIntl(<EquivalentBlock product={product} />);
+      expect(
+        screen.getByTestId("equivalent-block").getAttribute("data-state"),
+      ).toBe("cheapest");
+      // count=2 → 1 equivalente mais caro singular.
+      expect(
+        screen.getByText("Es el más barato · 1 equivalente más caro."),
+      ).toBeDefined();
+    });
+
+    it("cheapestPrice null → cai no ramo cheaper-exists (preserva UX S248a)", () => {
+      const product = makeProduct({
+        equivalentGroupId: "grp_null_curr",
+        equivalentCount: 2,
+        cheapestPrice: null,
+        cheapestEquivalent: {
+          price: 0.95,
+          supermarketSlug: "dia",
+          supermarketName: "Dia",
+          brand: "Dia Láctea",
+          productId: "p-equiv",
+        },
+      });
+      renderWithIntl(<EquivalentBlock product={product} />);
+      expect(
+        screen.getByTestId("equivalent-block").getAttribute("data-state"),
+      ).toBe("cheaper-exists");
+    });
   });
 });
