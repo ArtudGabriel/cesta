@@ -396,6 +396,11 @@ export const VARIANT_TOKENS = [
   // 'zero'/'sin cafeina' · causaria mismatch espúrio).
   // 'sin azucar' redundante com 'zero' · omitido pra evitar false mismatch.
   'zero', 'light', 'lite', 'original', 'classic', 'diet', 'max',
+  // Sprint 266 (ADR 0077): cerveza "0,0% alcohol" variant — tokens
+  // discriminam cerveza regular vs 0.0% explícito. Normalização
+  // extractVariants converte `,.%` em espaço antes da regex, então
+  // "0,0% alcohol" vira "0 0  alcohol" → token "0 0" casa.
+  '0 0',
   // Sprint 248c-b (Boss VETO 2026-11-28): "zero cafeína" (Mercadona) e
   // "sin cafeína" (DIA/outros) são variantes SEMPRE obrigatórias — sem
   // discriminação explícita, Coca-Cola zero (regular) unia com Coca-Cola
@@ -413,6 +418,10 @@ export const VARIANT_TOKENS = [
   'horno', 'jamon', 'campesinas', 'barbacoa', 'cebolla',
   // Cerveza
   'rubia', 'tostada', 'negra', 'ipa', 'radler', 'sin alcohol',
+  // Sprint 266: vino — tinto/rosado/blanco discriminam SKU (Boss false
+  // positive diag: Viñas del Vero rosado colapsado com tinto). 'blanco'
+  // já listado em chocolate · aqui serve pra vinho tbm.
+  'tinto', 'rosado', 'espumoso', 'cava',
   // Leche/yogur/dairy — discriminantes de tipo
   'entera', 'semidesnatada', 'desnatada', 'sin lactosa',
   'griego', 'fresa', 'vainilla',
@@ -458,9 +467,13 @@ const VARIANT_PATTERNS = VARIANT_TOKENS
 export function extractVariants(text) {
   const out = new Set();
   if (!text || typeof text !== 'string') return out;
+  // Sprint 266: strip pontua\u00e7\u00e3o `.,;:%` antes de rodar regex pra que
+  // "0,0%" seja reconhecido pelo token "0 0" (cerveza 0,0% alcohol
+  // caia fora de match com lager cl\u00e1sica).
   const norm = text
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[.,;:%]/g, ' ');
   for (const { tok, re } of VARIANT_PATTERNS) {
     if (re.test(norm)) out.add(tok);
   }
