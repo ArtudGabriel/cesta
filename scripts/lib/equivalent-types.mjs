@@ -328,6 +328,108 @@ function classifyCafe(norm) {
 }
 
 // ────────────────────────────────────────────────────────────
+// Sprint 260b (ADR 0065) · queso lonchas/fatiado piloto novo.
+// typeKey discrimina queijo (tipo+formato). Lonchas / sándwich /
+// loncheado dão fatias. FORA: queso rallado, queso de cabra fresco,
+// queso crema (categoria diferente), parmesano em cunha.
+// ────────────────────────────────────────────────────────────
+const QUESO_HEAD = /^queso\b/;
+const QUESO_OUT =
+  /\b(rallad[oa]|crema|untar|azul|cabrales|fresco|burgos|cottage|fundido\s+para\s+cocinar|parmesano\s+cu[ñn]a|roquefort|cu[ñn]a|tarrina|bola|triang)\b/;
+const QUESO_LONCHAS = /\b(lonchas?|loncheado|sandwich|san\s*wich|rebanadas?)\b/;
+
+function classifyQuesoLonchas(norm) {
+  if (!QUESO_HEAD.test(norm)) return null;
+  if (QUESO_OUT.test(norm)) return null;
+  if (!QUESO_LONCHAS.test(norm)) return null;
+  return 'queso_lonchas';
+}
+
+// ────────────────────────────────────────────────────────────
+// Sprint 260b (ADR 0065) · pollo piloto novo.
+// typeKeys discriminam corte (pechuga/muslos/contra/entero/alitas).
+// FORA: pollo preparado/empanado/relleno/marinado (ready-to-cook) ·
+// pollo asado (prato pronto · deli).
+// ────────────────────────────────────────────────────────────
+const POLLO_HEAD = /^pollo\b/;
+const POLLO_OUT =
+  /\b(empanad[oa]|relleno|marinad[oa]|asad[oa]|frit[oa]|preparad[oa]|nugget|san\s?jacobo|san\s?\w+\b(?=.*queso)|hamburgues|flamenquin|r[oö]sti|crispy|strips|tempura)\b/;
+const POLLO_PECHUGA = /\b(pechuga|pechugas|filetes?\s+de\s+pechuga)\b/;
+const POLLO_MUSLOS = /\b(muslos?|contramuslos?)\b/;
+const POLLO_ENTERO = /\b(entero|canal)\b/;
+const POLLO_ALITAS = /\b(alitas?|alas)\b/;
+
+function classifyPollo(norm) {
+  if (!POLLO_HEAD.test(norm)) return null;
+  if (POLLO_OUT.test(norm)) return null;
+  if (POLLO_PECHUGA.test(norm)) return 'pollo_pechuga';
+  if (POLLO_MUSLOS.test(norm)) return 'pollo_muslos';
+  if (POLLO_ALITAS.test(norm)) return 'pollo_alitas';
+  if (POLLO_ENTERO.test(norm)) return 'pollo_entero';
+  return null;
+}
+
+// ────────────────────────────────────────────────────────────
+// Sprint 260b (ADR 0065) · papel higiénico piloto novo.
+// typeKey único · variants capas (2/3/4-capa).
+// FORA: papel cocina, servilletas, pañuelos.
+// ────────────────────────────────────────────────────────────
+const PAPEL_HEAD = /^papel\b/;
+const PAPEL_HIG_REQUIRED = /\bhigi[eé]nico\b/;
+const PAPEL_OUT =
+  /\b(cocina|servilletas?|pa[ñn]uelos?|absorbente|desenrollable)\b/;
+
+function classifyPapelHigienico(norm) {
+  if (!PAPEL_HEAD.test(norm)) return null;
+  if (!PAPEL_HIG_REQUIRED.test(norm)) return null;
+  if (PAPEL_OUT.test(norm)) return null;
+  return 'papel_higienico';
+}
+
+// ────────────────────────────────────────────────────────────
+// Sprint 260b (ADR 0065) · verduras congeladas piloto novo.
+// typeKeys por verdura (guisante/judia/espinaca/menestra/brocoli).
+// Head noun varia (guisantes/judías/etc.) + REQUIRED "congelad".
+// ────────────────────────────────────────────────────────────
+const VERDURA_CONGELADA = /\bcongelad[oa]s?\b/;
+const VERDURA_PATTERNS = {
+  verdura_guisantes: /\bguisantes?\b/,
+  verdura_judias: /\bjud[ií]as?\b/,
+  verdura_espinacas: /\bespinacas?\b/,
+  verdura_menestra: /\bmenestra\b/,
+  verdura_brocoli: /\bbr[oó]coli\b/,
+  verdura_coliflor: /\bcoliflor\b/,
+  verdura_pimiento: /\bpimientos?\b/,
+};
+
+function classifyVerdurasCongeladas(norm) {
+  if (!VERDURA_CONGELADA.test(norm)) return null;
+  for (const [key, re] of Object.entries(VERDURA_PATTERNS)) {
+    if (re.test(norm)) return key;
+  }
+  return null;
+}
+
+// ────────────────────────────────────────────────────────────
+// Sprint 260b (ADR 0065) · detergente piloto novo.
+// typeKeys discriminam uso (ropa/lavavajillas/suelos).
+// ────────────────────────────────────────────────────────────
+const DETERGENTE_HEAD = /^detergente\b/;
+const DETERGENTE_LAVAVAJILLAS = /\b(lavavajillas|vajilla)\b/;
+const DETERGENTE_SUELOS = /\b(suelos?|limpiador\s+(de\s+)?suelos?)\b/;
+const DETERGENTE_ROPA = /\b(ropa|lavadora|lavado|textil|prendas)\b/;
+
+function classifyDetergente(norm) {
+  if (!DETERGENTE_HEAD.test(norm)) return null;
+  if (DETERGENTE_LAVAVAJILLAS.test(norm)) return 'detergente_lavavajillas';
+  if (DETERGENTE_SUELOS.test(norm)) return 'detergente_suelos';
+  if (DETERGENTE_ROPA.test(norm)) return 'detergente_ropa';
+  // detergente sem contexto → provavelmente ropa default
+  // mas ambíguo → FORA.
+  return null;
+}
+
+// ────────────────────────────────────────────────────────────
 // Public API
 // ────────────────────────────────────────────────────────────
 
@@ -355,7 +457,14 @@ export function classifyTypeKey(name, brand = null) {
     classifyTomateFrito(norm) ??
     // Sprint 260 (ADR 0064) — expand +2 cats.
     classifyAtun(norm) ??
-    classifyCafe(norm)
+    classifyCafe(norm) ??
+    // Sprint 260b (ADR 0065) — expand +5 cats (queso, pollo, papel
+    // higiénico, verduras congeladas, detergente).
+    classifyQuesoLonchas(norm) ??
+    classifyPollo(norm) ??
+    classifyPapelHigienico(norm) ??
+    classifyVerdurasCongeladas(norm) ??
+    classifyDetergente(norm)
   );
 }
 
@@ -609,6 +718,61 @@ const CAFE_VARIANT_PATTERNS = {
   cafe_robusta: /\brobusta\b/i,
 };
 
+// Sprint 260b (ADR 0065) — queso lonchas variants.
+const QUESO_VARIANT_PATTERNS = {
+  queso_tierno: /\btierno\b/i,
+  queso_curado: /\bcurado\b/i,
+  queso_semicurado: /\bsemicurado\b/i,
+  queso_edam: /\bedam\b/i,
+  queso_gouda: /\bgouda\b/i,
+  queso_havarti: /\bhavarti\b/i,
+  queso_cheddar: /\bcheddar\b/i,
+  queso_emmental: /\bemmental\b/i,
+  queso_light: /\b(light|0%\s+mg|bajo\s+en\s+grasa)\b/i,
+  queso_sin_lactosa: /\bsin\s+lactosa\b/i,
+};
+
+// Sprint 260b (ADR 0065) — pollo variants (bio · fresco vs congelado).
+const POLLO_VARIANT_PATTERNS = {
+  pollo_corral: /\b(corral|campero)\b/i,
+  pollo_bio: /\b(bio|ecol[oó]gico|eco)\b/i,
+  pollo_fileteado: /\bfileteado\b/i,
+  pollo_entero_canal: /\bcanal\b/i,
+  pollo_sin_piel: /\bsin\s+piel\b/i,
+};
+
+// Sprint 260b (ADR 0065) — papel higiénico variants: # capas é o
+// discriminante principal + # rollos (quantidade). Boss rule:
+// comparar 3-capa com 3-capa, 4-capa com 4-capa separado.
+const PAPEL_VARIANT_PATTERNS = {
+  papel_2_capas: /\b(2\s*capas|doble\s+capa)\b/i,
+  papel_3_capas: /\b(3\s*capas|triple\s+capa)\b/i,
+  papel_4_capas: /\b(4\s*capas|cuatro\s+capas)\b/i,
+  papel_5_capas: /\b5\s*capas\b/i,
+  papel_perfumado: /\bperfumado\b/i,
+  papel_humedo: /\bh[úu]medo\b/i,
+  papel_reciclado: /\b(reciclado|ecol[oó]gico|eco)\b/i,
+};
+
+// Sprint 260b (ADR 0065) — verduras congeladas variants: formato
+// (natural/en-cubos/salteado).
+const VERDURAS_VARIANT_PATTERNS = {
+  verdura_natural: /\bnatural\b/i,
+  verdura_salteada: /\bsalteada?\b/i,
+  verdura_para_microondas: /\b(microondas|para\s+microondas)\b/i,
+  verdura_baby: /\bbaby\b/i,
+  verdura_fina: /\b(extra\s+fina|fina)\b/i,
+};
+
+// Sprint 260b (ADR 0065) — detergente variants: tipo + intensidad.
+const DETERGENTE_VARIANT_PATTERNS = {
+  detergente_liquido: /\bl[ií]quido\b/i,
+  detergente_polvo: /\b(polvo|detergente\s+en\s+polvo)\b/i,
+  detergente_capsulas: /\b(c[aá]psulas|pastillas|tabs?)\b/i,
+  detergente_concentrado: /\bconcentrado\b/i,
+  detergente_sensible: /\b(pieles?\s+sensibles?|hipoalerg[eé]nico)\b/i,
+};
+
 function variantPatternsFor(typeKey) {
   if (!typeKey) return null;
   if (typeKey.startsWith('leche-')) return LECHE_VARIANT_PATTERNS;
@@ -624,6 +788,12 @@ function variantPatternsFor(typeKey) {
   // Sprint 260 (ADR 0064) — atún · café.
   if (typeKey.startsWith('atun_')) return ATUN_VARIANT_PATTERNS;
   if (typeKey.startsWith('cafe_')) return CAFE_VARIANT_PATTERNS;
+  // Sprint 260b (ADR 0065) — +5 cats.
+  if (typeKey === 'queso_lonchas') return QUESO_VARIANT_PATTERNS;
+  if (typeKey.startsWith('pollo_')) return POLLO_VARIANT_PATTERNS;
+  if (typeKey === 'papel_higienico') return PAPEL_VARIANT_PATTERNS;
+  if (typeKey.startsWith('verdura_')) return VERDURAS_VARIANT_PATTERNS;
+  if (typeKey.startsWith('detergente_')) return DETERGENTE_VARIANT_PATTERNS;
   return null;
 }
 
