@@ -21,6 +21,13 @@ export interface ResponseEnvelope<T> {
       total: number;
       totalPages: number;
     };
+    // Sprint 265-1: fuzzy fallback flag pra lista produtos (pg_trgm
+    // kicked in quando ILIKE retornou zero). Frontend exibe banner
+    // "Resultados similares a 'lecge' → 'leche'".
+    fuzzy?: {
+      fallback: true;
+      query: string;
+    };
   };
 }
 
@@ -29,6 +36,8 @@ interface PaginatedResult<T> {
   total: number;
   page: number;
   limit: number;
+  fuzzyFallback?: boolean;
+  fuzzyQuery?: string;
 }
 
 function isPaginated<T>(value: unknown): value is PaginatedResult<T> {
@@ -64,7 +73,8 @@ export class TransformInterceptor<T>
         }
 
         if (isPaginated<unknown>(value)) {
-          const { items, total, page, limit } = value;
+          const { items, total, page, limit, fuzzyFallback, fuzzyQuery } =
+            value;
           return {
             data: items as T[],
             meta: {
@@ -76,6 +86,9 @@ export class TransformInterceptor<T>
                 total,
                 totalPages: Math.max(1, Math.ceil(total / limit)),
               },
+              ...(fuzzyFallback && fuzzyQuery
+                ? { fuzzy: { fallback: true as const, query: fuzzyQuery } }
+                : {}),
             },
           };
         }

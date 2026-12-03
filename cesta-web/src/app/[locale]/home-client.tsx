@@ -159,6 +159,9 @@ export function HomeClient({ initialCategories }: HomeClientProps = {}) {
     () => products.data?.pages.flatMap((p) => p.items) ?? [],
     [products.data],
   );
+  // Sprint 265-1: fuzzy fallback banner — backend pg_trgm kicks in quando
+  // ILIKE retorna zero. Primeira página carrega o meta.fuzzy marker.
+  const fuzzyMeta = products.data?.pages[0]?.meta.fuzzy;
   const sentinelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = sentinelRef.current;
@@ -435,6 +438,15 @@ export function HomeClient({ initialCategories }: HomeClientProps = {}) {
         </p>
       ) : sortedItems.length > 0 ? (
         <>
+          {fuzzyMeta?.fallback && (
+            <div
+              className="mb-3 rounded-btn border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+              role="status"
+              data-sentry-unmask
+            >
+              {t("fuzzyFallback", { query: fuzzyMeta.query })}
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-3">
             {sortedItems.map((p) => (
               <ProductCard
