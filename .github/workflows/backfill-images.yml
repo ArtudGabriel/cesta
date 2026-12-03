@@ -20,7 +20,10 @@ on:
       limit:
         description: 'Max produtos por run'
         required: false
-        default: '100'
+        # Sprint 262 (ADR 0069): 100 → 1000 pra drenar fila ~8800 em 9
+        # nightly runs (1 semana). Repo starvation fix garante que falhas
+        # vão pro fim da fila (imageAttemptedAt+failCount order).
+        default: '1000'
 
 concurrency:
   group: backfill-images
@@ -30,7 +33,9 @@ jobs:
   backfill:
     name: Scan + upload
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Sprint 262 (ADR 0069): limit 100→1000 estende duração estimada;
+    # 30 bump suporta download+upload serial de ~1000 produtos (~1-2s cada).
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: cesta-api
@@ -42,7 +47,7 @@ jobs:
       R2_BUCKET: ${{ secrets.R2_BUCKET }}
       R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
       R2_S3_ENDPOINT: ${{ secrets.R2_S3_ENDPOINT }}
-      BACKFILL_LIMIT: ${{ github.event.inputs.limit || '100' }}
+      BACKFILL_LIMIT: ${{ github.event.inputs.limit || '1000' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
