@@ -7,7 +7,10 @@ import {
   recordJobStart,
   recordJobError,
 } from '../../common/sentry/processor-observability';
-import { withBandwidthOptions } from '../../common/bullmq/worker-options';
+import {
+  withBandwidthOptions,
+  withCronOnlyOptions,
+} from '../../common/bullmq/worker-options';
 import {
   FULL_SCHEDULE,
   RETIRED_SLUGS,
@@ -40,7 +43,10 @@ export interface CatalogSyncJob {
 // ficava stuck atrás de N Mercadona runs de ~24min cada. Adapter cada tem
 // rate-limit interno (politeFetch jitter 1-7s), então paralelizar não causa
 // cross-contamination de HTTP contra um único mercado.
-@Processor(CATALOG_SYNC_QUEUE, withBandwidthOptions({ concurrency: 3 }))
+// Sprint 257 (ADR 0059) — cron-only. CATALOG_SYNC roda só por
+// @nestjs/schedule ticks noturnos (03:00-07:00 CET). CATALOG_SYNC_MANUAL
+// (abaixo) é event-driven (admin trigger) e mantém withBandwidthOptions.
+@Processor(CATALOG_SYNC_QUEUE, withCronOnlyOptions({ concurrency: 3 }))
 export class CatalogSyncProcessor
   extends WorkerHost
   implements OnModuleInit
