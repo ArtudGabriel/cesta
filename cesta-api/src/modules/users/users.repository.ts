@@ -133,6 +133,31 @@ export class UsersRepository {
   }
 
   /**
+   * Sprint 257 (ADR 0059) GDPR Art.17 varredura diária idempotente.
+   *
+   * Substitui o padrão "delayed job 30d" por sweep: delayed jobs vivem só
+   * no Redis, e Render KV FREE (migração 2026-12-03) não persiste. Qualquer
+   * restart perderia schedules e users soft-deletados >30d passados
+   * ficariam sem hard-delete (violação GDPR Art.17).
+   *
+   * Query puxa users com `deletedAt < threshold` (threshold = now - 30d).
+   * Idempotente: user já hard-deletado não aparece (row removida); user
+   * reativado tem deletedAt=null (filtro `not: null`). Scheduler cron
+   * re-enfileira todo dia; worker aplica safety checks antes do
+   * `prisma.user.delete`.
+   */
+  async findUsersDueForHardDelete(
+    threshold: Date,
+  ): Promise<Array<{ id: string; deletedAt: Date | null }>> {
+    return this.prisma.user.findMany({
+      where: {
+        deletedAt: { not: null, lt: threshold },
+      },
+      select: { id: true, deletedAt: true },
+    });
+  }
+
+  /**
    * Sprint 63 GDPR Art. 20 (data portability). Agrega todas as entidades
    * per-user num único payload de export. Cross-feature por natureza; DSR
    * fica contido no users module (não espalha repos em services).
