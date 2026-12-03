@@ -1045,5 +1045,47 @@ test('detergente líquido vs cápsulas → variants distintos', () => {
   assert.notEqual(liq, cap);
 });
 
+console.log('\nS260c (ADR 0066) · multipack size canonical');
+test('Atún Isabel 6 x 52 g: name multipack → pack=6, não misturar com 52g', () => {
+  const s = canonicalSize('Atún claro en aceite de girasol Isabel 6 x 52 g', 52, 'GRAM');
+  assert.deepEqual(s, { value: 52, unit: 'g', pack: 6 });
+});
+test('Atún Isabel 3 x 52 g: name multipack → pack=3', () => {
+  const s = canonicalSize('Atún claro en aceite de girasol Isabel 3 x 52 g', 52, 'GRAM');
+  assert.deepEqual(s, { value: 52, unit: 'g', pack: 3 });
+});
+test('Café Dia Cafetería 2 x 250 g: pack=2', () => {
+  const s = canonicalSize('Café molido Dia Cafetería 2 x 250 g', 250, 'GRAM');
+  assert.deepEqual(s, { value: 250, unit: 'g', pack: 2 });
+});
+test('Yogur griego Danone 4 x 110 g: pack=4', () => {
+  const s = canonicalSize('Yogur griego natural Danone 4 x 110 g', 110, 'GRAM');
+  assert.deepEqual(s, { value: 110, unit: 'g', pack: 4 });
+});
+test('Atún claro Calvo 3 x 56 g: pack=3', () => {
+  const s = canonicalSize('Atún claro al natural Calvo 3 x 56 g', 56, 'GRAM');
+  assert.deepEqual(s, { value: 56, unit: 'g', pack: 3 });
+});
+test('sizeCanon distingue 52g (pack=1) vs 52g×6 (pack=6)', () => {
+  const single = sizeCanon({ value: 52, unit: 'g', pack: 1 });
+  const multi = sizeCanon({ value: 52, unit: 'g', pack: 6 });
+  assert.equal(single, '52g');
+  assert.equal(multi, '52g×6');
+  assert.notEqual(single, multi);
+});
+test('S260c equivalentGroupKey separa single de multipack mesmo typeKey+size unidade', () => {
+  const single = equivalentGroupKey(
+    'atun_aceite_girasol',
+    { value: 52, unit: 'g', pack: 1 },
+    'Atún claro en aceite de girasol Isabel 52 g',
+  );
+  const multi = equivalentGroupKey(
+    'atun_aceite_girasol',
+    { value: 52, unit: 'g', pack: 6 },
+    'Atún claro en aceite de girasol Isabel 6 x 52 g',
+  );
+  assert.notEqual(single, multi);
+});
+
 console.log(`\n${pass} pass · ${fail} fail`);
 process.exit(fail > 0 ? 1 : 0);

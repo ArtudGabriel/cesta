@@ -469,14 +469,30 @@ export function classifyTypeKey(name, brand = null) {
 }
 
 /**
- * Size canonical — Sprint 245b (rule 6 Boss): usa `Product.packageSize` +
- * `packageUnit` como fonte autoritativa (sizeFromDb). Nome só fallback
- * quando DB vazio. Null → caller descarta produto do piloto.
+ * Size canonical — Sprint 260c (Boss VETO S260/S260b apply): prioriza
+ * `parseSize(name)` pra capturar multipack ("N x M g/L"). sizeFromDb
+ * (padrão S245b rule 6) continua fallback quando o name não tem size.
+ *
+ * Motivo: adapters guardam `packageSize=52 packageUnit=GRAM` pra
+ * "Atún Isabel 6 x 52 g" — DB preserva só a unidade, não o pack.
+ * sizeFromDb produz `{value:52, unit:'g', pack:1}` idêntico ao single
+ * "Atún Isabel 52 g", misturando SKUs distintos no mesmo bucket.
+ *
+ * parseSize(name) detecta multipack via regex `N x M UNIT` e retorna
+ * `{value:M, unit, pack:N}`. sizeCanon serializa `×N` quando pack>1,
+ * então buckets ficam separados (`52g` vs `52g×6`).
+ *
+ * Caveat: single-pack products cujo name omite size caem em sizeFromDb
+ * normalmente. Null → caller descarta do piloto.
  */
 export function canonicalSize(name, packageSize, packageUnit) {
+  const fromName = parseSize(name);
+  // S260c: multipack só vem do name (DB guarda unidade). Prioritário.
+  if (fromName && fromName.pack > 1) return fromName;
+  // S245b (ADR 0047 rule 6): single-pack → DB authoritative.
   const fromDb = sizeFromDb(packageSize, packageUnit);
   if (fromDb) return fromDb;
-  return parseSize(name);
+  return fromName;
 }
 
 /**

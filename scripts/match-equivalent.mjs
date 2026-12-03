@@ -329,6 +329,57 @@ async function main() {
     console.log(`Groups com 2+ supermarkets:  ${groupsMultiSuper}  ← crítica`);
     console.log(`Groups com Mercadona:        ${groupsWithMercadona}`);
 
+    // Sprint 260c (Boss VETO apply): sanity check multipack mismatch
+    // em escopo estreito. O gargalo foi grupo [típeKey · size unitário]
+    // misturar single com `N x M UNIT`. A heurística:
+    //
+    //   - Quando o NAME tem `N x M UNIT` explícito → pack REAL = N.
+    //     Se o bucket não é multipack (sizeStr sem `×`), ou o N ≠ pack
+    //     do bucket → MISMATCH (bug alvo S260c).
+    //   - Outros formatos (`N unidades`, `N+M uds`, variantKey huevo_qty)
+    //     vêm via DB sizeFromDb/variantCanon e NÃO são comparados aqui
+    //     (false positive histórico antes desta regra).
+    //
+    // DoD Boss: count = 0.
+    const MULTIPACK_RE_XM = /\b(\d+)\s*(?:x|×)\s*\d+(?:[.,]\d+)?\s*(?:l|ml|kg|g|gr)\b/i;
+    let mismatchGroups = 0;
+    let mismatchMembers = 0;
+    const mismatchSamples = [];
+    for (const g of groups) {
+      const sizeStrPack = /×(\d+)$/.exec(g.sizeStr);
+      const expectedPack = sizeStrPack ? Number(sizeStrPack[1]) : 1;
+      let groupHasMismatch = false;
+      for (const m of g.members) {
+        const xm = MULTIPACK_RE_XM.exec(m.name);
+        if (!xm) continue; // name sem multipack explícito — skip.
+        const memberPack = Number(xm[1]);
+        if (memberPack !== expectedPack) {
+          mismatchMembers += 1;
+          if (!groupHasMismatch && mismatchSamples.length < 5) {
+            mismatchSamples.push({
+              key: g.key,
+              sizeStr: g.sizeStr,
+              expectedPack,
+              memberPack,
+              name: m.name,
+            });
+          }
+          groupHasMismatch = true;
+        }
+      }
+      if (groupHasMismatch) mismatchGroups += 1;
+    }
+    console.log(
+      `Multipack mismatch:          ${mismatchMembers} membros em ${mismatchGroups} grupos  ← S260c DoD = 0`,
+    );
+    if (mismatchMembers > 0) {
+      for (const s of mismatchSamples) {
+        console.log(
+          `  key=${s.key} sizeStr=${s.sizeStr} expectedPack=${s.expectedPack} but member="${s.name}" pack=${s.memberPack}`,
+        );
+      }
+    }
+
     // Histogram por typeKey
     const byType = new Map();
     for (const g of groups) byType.set(g.typeKey, (byType.get(g.typeKey) ?? 0) + 1);
