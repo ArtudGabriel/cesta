@@ -196,6 +196,70 @@ test('S259b real: Hero papilla×puré arroz pollo — sinônimos removidos casam
   );
 });
 
+// Sprint 259c (ADR 0063) · Boss VETO S259b: cluster Puleva Peques 3
+// size=6 misturou 3 SKUs "con cereales" + 3 SKUs sem cereales no mesmo
+// cluster. "cereales" vira variant discriminante. Lado "con cereales"
+// e lado "sin cereales" deixam de casar. Mesmo "cereales" dos dois
+// lados continua casando.
+
+test('S259c Boss: Puleva Peques 3 con cereales × sem cereales — NÃO casa', () => {
+  assert.equal(
+    pipelineMatches(
+      {
+        name: 'Preparado lácteo con cereales de crecimiento +12 meses Peques 3 Puleva 1 L',
+        brand: 'Puleva',
+        packageSize: 1,
+        packageUnit: 'LITER',
+      },
+      {
+        name: 'Preparado lácteo de crecimiento +12 meses Peques 3 Puleva 1 L',
+        brand: 'Puleva',
+        packageSize: 1,
+        packageUnit: 'LITER',
+      },
+    ),
+    false,
+  );
+});
+
+test('S259c Boss: Puleva Peques 3 ambos lados con cereales — casa', () => {
+  assert.ok(
+    pipelineMatches(
+      {
+        name: 'Preparado lácteo con cereales crecimiento Peques 3 Puleva',
+        brand: 'Puleva',
+        packageSize: 1,
+        packageUnit: 'LITER',
+      },
+      {
+        name: 'Preparado lácteo con cereales de crecimiento +12 meses Peques 3 Puleva 1 L',
+        brand: 'Puleva',
+        packageSize: 1,
+        packageUnit: 'LITER',
+      },
+    ),
+  );
+});
+
+test('S259c Boss: Puleva Peques 3 ambos lados sem cereales — casa', () => {
+  assert.ok(
+    pipelineMatches(
+      {
+        name: 'Preparado lácteo crecimiento Peques 3 Puleva',
+        brand: 'Puleva',
+        packageSize: 1,
+        packageUnit: 'LITER',
+      },
+      {
+        name: 'Preparado lácteo de crecimiento +12 meses Peques 3 Puleva 1 L',
+        brand: 'Puleva',
+        packageSize: 1,
+        packageUnit: 'LITER',
+      },
+    ),
+  );
+});
+
 console.log('\nS259 pipeline rejeita falsos positivos');
 
 test('Coca-Cola Zero vs Original (variant diferente) NÃO casa', () => {
