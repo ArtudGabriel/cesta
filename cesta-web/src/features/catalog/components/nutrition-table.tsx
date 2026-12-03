@@ -55,7 +55,26 @@ export function NutritionTable({
     product.salt !== null ||
     product.fiber !== null;
 
-  if (!hasAny) return null;
+  // Sprint 265-2 (ADR 0076): "sem dado" fallback quando catálogo não
+  // tem info nutricional capturada (prod 2026-12-03: 21/22025 produtos
+  // c/ calories · adapter Mercadona ainda não extrai nutrition_information).
+  // Esconder o card deixava /produto/:id vazio · agora render fallback.
+  if (!hasAny) {
+    return (
+      <section
+        aria-labelledby="nutrition-heading"
+        className="rounded-card bg-white p-4 shadow-card"
+      >
+        <h2
+          id="nutrition-heading"
+          className="mb-2 text-base font-semibold text-ink"
+        >
+          {t("heading")}
+        </h2>
+        <p className="text-sm text-muted">{t("noData")}</p>
+      </section>
+    );
+  }
 
   const winnerFor = (n: Nutrient) => winnerNutrients?.has(n) ?? false;
 
