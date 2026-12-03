@@ -149,7 +149,7 @@ Preferência: **tudo em free tier durante testes/baixo volume**. Railway não é
 | `cesta-web` (Next.js) | **Vercel Hobby** | 100GB/mês bandwidth, preview deploys automáticos por PR |
 | `cesta-api` (NestJS) | **Render free** | 750h/mês, spin-down após 15min idle (OK pra poucos users; cold start ~30s) |
 | Postgres | **Neon free** | 3GB, sem spin-down, serverless Postgres |
-| Redis (BullMQ) | **Upstash free** | 10k comandos/dia, serverless Redis |
+| Redis (BullMQ) | **Render Key Value FREE** (S257 ADR 0059) | 25MB RAM · rede interna Oregon · zero cobrança por comando (Upstash retirado 2026-12-03) |
 
 Cold start do Render em free tier: ao acessar após 15min parado, primeira request leva ~30s. Aceitável em testes; migração pra plano pago (US$ 7/mês) remove o spin-down quando houver tráfego real.
 
