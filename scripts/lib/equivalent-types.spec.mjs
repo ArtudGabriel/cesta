@@ -150,11 +150,15 @@ test('aceite oliva VE / virgen / refinado SEPARADOS', () => {
   assert.equal(classifyTypeKey('Aceite de oliva intenso La Masía 1L', 'La masía'), 'aceite-oliva-refinado');
   assert.equal(classifyTypeKey('Aceite de oliva refinado Hacendado 1L', 'Hacendado'), 'aceite-oliva-refinado');
 });
-test('atum/sardinha "EN aceite de oliva" FORA (não começa com "aceite")', () => {
+test('sardinha/melva/caballa "EN aceite de oliva" FORA de aceite-* (não começa com "aceite")', () => {
   assert.equal(classifyTypeKey('Melva en aceite de oliva Dia Mari Marinera 85g', 'Dia Mari Marinera'), null);
   assert.equal(classifyTypeKey('Sardinas en aceite de oliva Albo 85g', 'Albo'), null);
-  assert.equal(classifyTypeKey('Atún en aceite de oliva Hacendado 80g', 'Hacendado'), null);
   assert.equal(classifyTypeKey('Filetes de caballa en aceite de oliva Ubago 85g', 'Ubago'), null);
+  // Sprint 260 (ADR 0064): atún agora É classificado — vira atun_aceite_oliva.
+  assert.equal(
+    classifyTypeKey('Atún en aceite de oliva Hacendado 80g', 'Hacendado'),
+    'atun_aceite_oliva',
+  );
 });
 test('aceite aromatizado (trufa/ajo/guindilla/limón/romero) FORA', () => {
   assert.equal(classifyTypeKey('Aceite de oliva virgen extra trufa Carbonell 250ml', 'Carbonell'), null);
@@ -751,6 +755,105 @@ test('yogur griego ligero → dentro (griego match)', () => {
 test('yogur 0% MG SOZINHO (sem natural/griego/desnatado/sin azúcar) → FORA', () => {
   // "0% MG" é reduction marker, não qualifica plain natural isoladamente.
   assert.equal(classifyTypeKey('Yogur 0% MG Hacendado', 'Hacendado'), null);
+});
+
+console.log('\nS260 (ADR 0064) · classifyAtun piloto novo');
+test('atún en aceite de oliva → atun_aceite_oliva', () => {
+  assert.equal(
+    classifyTypeKey('Atún claro en aceite de oliva Hacendado pack 3 x 52g', 'Hacendado'),
+    'atun_aceite_oliva',
+  );
+});
+test('atún en aceite de girasol → atun_aceite_girasol', () => {
+  assert.equal(
+    classifyTypeKey('Atún claro en aceite de girasol pack 3 x 80g', null),
+    'atun_aceite_girasol',
+  );
+});
+test('atún al natural → atun_natural', () => {
+  assert.equal(
+    classifyTypeKey('Atún claro al natural pack 3 x 52g', null),
+    'atun_natural',
+  );
+});
+test('atún en escabeche → atun_escabeche', () => {
+  assert.equal(
+    classifyTypeKey('Atún en escabeche 150g', null),
+    'atun_escabeche',
+  );
+});
+test('ventresca FORA (categoria própria)', () => {
+  assert.equal(classifyTypeKey('Ventresca de atún en aceite 110g', null), null);
+});
+test('paté de atún FORA (format)', () => {
+  assert.equal(classifyTypeKey('Paté de atún Hacendado 85g', 'Hacendado'), null);
+});
+test('bonito del norte FORA (não é atún)', () => {
+  assert.equal(
+    classifyTypeKey('Bonito del norte en aceite de oliva 85g', null),
+    null,
+  );
+});
+test('atún sem descriminante líquido → FORA (ambíguo)', () => {
+  assert.equal(classifyTypeKey('Atún 80g', null), null);
+});
+
+console.log('\nS260 (ADR 0064) · classifyCafe piloto novo');
+test('café molido → cafe_molido', () => {
+  assert.equal(
+    classifyTypeKey('Café molido natural Marcilla 250g', 'Marcilla'),
+    'cafe_molido',
+  );
+});
+test('café en grano → cafe_grano', () => {
+  assert.equal(
+    classifyTypeKey('Café en grano natural Marcilla 1kg', 'Marcilla'),
+    'cafe_grano',
+  );
+});
+test('café cápsulas Nespresso → cafe_capsulas', () => {
+  assert.equal(
+    classifyTypeKey('Café cápsulas Nespresso compatible intenso', null),
+    'cafe_capsulas',
+  );
+});
+test('café soluble → cafe_soluble', () => {
+  assert.equal(
+    classifyTypeKey('Café soluble descafeinado Nescafé 200g', 'Nescafé'),
+    'cafe_soluble',
+  );
+});
+test('café com leche FORA (bebida pronta)', () => {
+  assert.equal(
+    classifyTypeKey('Café con leche Nescafé 200ml', 'Nescafé'),
+    null,
+  );
+});
+test('café aromatizado FORA', () => {
+  assert.equal(
+    classifyTypeKey('Café aromatizado vainilla Marcilla 250g', 'Marcilla'),
+    null,
+  );
+});
+test('café sem formato explícito → FORA (ambíguo)', () => {
+  assert.equal(classifyTypeKey('Café Marcilla 250g', 'Marcilla'), null);
+});
+
+console.log('\nS260 (ADR 0064) · variantCanon novos');
+test('atún claro vs blanco → variants distintos', () => {
+  const claro = variantCanon('Atún claro en aceite de oliva', 'atun_aceite_oliva', 52, 'GRAM');
+  const blanco = variantCanon('Atún blanco en aceite de oliva', 'atun_aceite_oliva', 52, 'GRAM');
+  assert.notEqual(claro, blanco);
+});
+test('atún baja en sal → axis separado', () => {
+  const regular = variantCanon('Atún claro en aceite de oliva', 'atun_aceite_oliva', 52, 'GRAM');
+  const bajaSal = variantCanon('Atún claro baja en sal en aceite de oliva', 'atun_aceite_oliva', 52, 'GRAM');
+  assert.notEqual(regular, bajaSal);
+});
+test('café descafeinado vs regular → variants distintos', () => {
+  const regular = variantCanon('Café molido natural Marcilla', 'cafe_molido', 250, 'GRAM');
+  const descaf = variantCanon('Café molido descafeinado Marcilla', 'cafe_molido', 250, 'GRAM');
+  assert.notEqual(regular, descaf);
 });
 
 console.log(`\n${pass} pass · ${fail} fail`);
