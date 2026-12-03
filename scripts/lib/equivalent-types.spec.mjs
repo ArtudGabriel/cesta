@@ -197,9 +197,8 @@ console.log('\nclassifyTypeKey — fora do piloto');
 test('produtos outros → null', () => {
   assert.equal(classifyTypeKey('Coca-Cola Zero 2L', 'Coca-Cola'), null);
   // Sprint 249: yogur natural AGORA tem typeKey próprio (yogur_natural).
-  // Chocolate / refrigerante continuam fora.
+  // Sprint 264: zumo AGORA tem typeKey próprio (zumo) — movido para spec zumo.
   assert.equal(classifyTypeKey('Chocolate Milka 125g', 'Milka'), null);
-  assert.equal(classifyTypeKey('Zumo de naranja Hacendado 1L', 'Hacendado'), null);
 });
 
 // ────────────────────────────────────────────────────────────
@@ -483,8 +482,9 @@ test('arroz pratos prontos / ultracongelado / con leche FORA', () => {
 test('arroz head-noun check', () => {
   // "Vinagre de arroz" — nome NÃO começa com "arroz" → FORA
   assert.equal(classifyTypeKey('Vinagre de arroz Hacendado', 'Hacendado'), null);
-  // "Harina de arroz" idem
-  assert.equal(classifyTypeKey('Harina de arroz integral', null), null);
+  // "Harina de arroz integral" — pre-S264 FORA (nenhum classifier pegava);
+  // pós-S264 classificado como harina (Boss listou harina_arroz variant).
+  assert.equal(classifyTypeKey('Harina de arroz integral', null), 'harina');
 });
 
 console.log('\nS249 classifyTypeKey — PASTA');
@@ -550,8 +550,9 @@ test('yogur natural / griego / desnatado aceitos', () => {
   assert.equal(classifyTypeKey('Yogur natural Hacendado 0% MG 0% azúcares añadidos', 'Hacendado'), 'yogur_natural');
   assert.equal(classifyTypeKey('Yogur natural al estilo griego', 'MILSANI®'), 'yogur_natural');
 });
-test('yogur sabores FORA (Boss rule)', () => {
-  assert.equal(classifyTypeKey('Yogur de fresa líquido Danonino 4 x 70 g', 'Danonino'), null);
+test('yogur sabores sólido FORA (Boss rule · S264 líquido vira yogur_bebible)', () => {
+  // S264: `líquido` agora vira yogur_bebible (classificação NOVA).
+  // Sabores SEM "líquido"/"bebible"/"bebida" continuam FORA via YOGUR_OUT.
   assert.equal(classifyTypeKey('Yogur griego con fresa Hacendado', 'Hacendado'), null);
   assert.equal(classifyTypeKey('Yogur griego con mango Hacendado', 'Hacendado'), null);
   assert.equal(classifyTypeKey('Yogur con frutas Hacendado', 'Hacendado'), null);
@@ -559,9 +560,15 @@ test('yogur sabores FORA (Boss rule)', () => {
   assert.equal(classifyTypeKey('Yogur azucarado YogoMix Bolitas Hacendado con bolitas chocolateadas', 'Hacendado'), null);
   assert.equal(classifyTypeKey('Yogur con Smarties Nestlé 2 x 128 g', 'Nestlé'), null);
 });
-test('yogur formatos bebível / vegetal FORA', () => {
-  assert.equal(classifyTypeKey('Yogur líquido natural Dia Láctea 1 Kg', 'Dia Láctea'), null);
-  assert.equal(classifyTypeKey('Yogur líquido 00% de fresa', 'MILSANI®'), null);
+test('S264 yogur líquido/bebible vira yogur_bebible', () => {
+  // Boss S264: yogur líquido/bebible agora é classe separada, sabores aceitos.
+  assert.equal(classifyTypeKey('Yogur de fresa líquido Danonino 4 x 70 g', 'Danonino'), 'yogur_bebible');
+  assert.equal(classifyTypeKey('Yogur líquido natural Dia Láctea 1 Kg', 'Dia Láctea'), 'yogur_bebible');
+  assert.equal(classifyTypeKey('Yogur líquido 00% de fresa', 'MILSANI®'), 'yogur_bebible');
+});
+test('yogur vegetal FORA (soja/almendra/avena · não vacuno)', () => {
+  // Yogur de soja sem líquido → cai no YOGUR_OUT via `soja` em yogur_natural;
+  // yogur_bebible só pega quando há liquido/bebible/bebida.
   assert.equal(classifyTypeKey('Yogur de soja lima limón Alpro 400 g', 'Alpro'), null);
 });
 test('yogur sem variante OBRIGATÓRIA → FORA', () => {
@@ -701,9 +708,14 @@ test('tomate frito 350g sin-azúcar vs casero → keys distintas', () => {
 // ────────────────────────────────────────────────────────────
 
 console.log('\nS251 nit#1 — YOGUR_OUT regex dedup (coco+smarties)');
-test('yogur coco (sabor) ainda dropa pós dedup', () => {
+test('yogur coco (sabor) ainda dropa pós dedup · S264 líquido vira yogur_bebible', () => {
+  // Yogur de coco solid-form ainda FORA (YOGUR_OUT dedup coco).
   assert.equal(classifyTypeKey('Yogur de coco Alpro 400 g', 'Alpro'), null);
-  assert.equal(classifyTypeKey('Yogur líquido piña y coco Hacendado 0% MG', 'Hacendado'), null);
+  // S264: "Yogur líquido piña y coco" agora vira yogur_bebible (classe nova).
+  assert.equal(
+    classifyTypeKey('Yogur líquido piña y coco Hacendado 0% MG', 'Hacendado'),
+    'yogur_bebible',
+  );
 });
 test('yogur smarties ainda dropa pós dedup', () => {
   assert.equal(classifyTypeKey('Yogur con Smarties Nestlé 2 x 128 g', 'Nestlé'), null);
@@ -1085,6 +1097,146 @@ test('S260c equivalentGroupKey separa single de multipack mesmo typeKey+size uni
     'Atún claro en aceite de girasol Isabel 6 x 52 g',
   );
   assert.notEqual(single, multi);
+});
+
+// ────────────────────────────────────────────────────────────
+// Sprint 264 (ADR 0074) — +6 cats: harina, salchichas, yogur_bebible,
+// galletas, cerveza, vino_tinto.
+// ────────────────────────────────────────────────────────────
+
+console.log('\nclassifyTypeKey — Sprint 264 harina');
+test('harina trigo/integral/maiz cross-brand', () => {
+  assert.equal(classifyTypeKey('Harina de trigo Hacendado'), 'harina');
+  assert.equal(classifyTypeKey('Harina de trigo integral El Molino de Dia 1 Kg', 'El Molino de Dia'), 'harina');
+  assert.equal(classifyTypeKey('Harina de maíz blanco precocida Hacendado'), 'harina');
+  assert.equal(classifyTypeKey('Harina de garbanzo El Molino de Dia 500 g', 'El Molino de Dia'), 'harina');
+});
+test('harina OUT preparada/rebozar/tempura', () => {
+  assert.equal(classifyTypeKey('Harina preparada para freír Hacendado'), null);
+  assert.equal(classifyTypeKey('Harina mezcla para rebozar Yolanda'), null);
+  assert.equal(classifyTypeKey('Harina tempura Hacendado'), null);
+});
+test('harina sem variante → FORA', () => {
+  assert.equal(classifyTypeKey('Harina Hacendado'), null);
+});
+test('harina head-noun: panecillos NÃO vira harina', () => {
+  assert.equal(classifyTypeKey('Panecillo harina integral 50% trigo Hacendado'), null);
+});
+
+console.log('\nclassifyTypeKey — Sprint 264 salchichas');
+test('salchichas frankfurt/viena cross-brand', () => {
+  assert.equal(classifyTypeKey('Salchichas cocidas estilo Frankfurt Campofrío'), 'salchichas');
+  assert.equal(classifyTypeKey('Salchicha Viena Hacendado'), 'salchichas');
+  assert.equal(classifyTypeKey('Salchichas bratwurst Hacendado'), 'salchichas');
+});
+test('salchichas OUT en salsa/guisada/pate', () => {
+  assert.equal(classifyTypeKey('Salchicha en salsa de tomate Campofrío'), null);
+  assert.equal(classifyTypeKey('Salchichas guisadas Litoral'), null);
+  assert.equal(classifyTypeKey('Paté de salchicha La Piara'), null);
+});
+
+console.log('\nclassifyTypeKey — Sprint 264 yogur_bebible (prioridade sobre yogur_natural)');
+test('yogur líquido ANTES yogur natural', () => {
+  assert.equal(classifyTypeKey('Yogur líquido natural Hacendado'), 'yogur_bebible');
+  assert.equal(classifyTypeKey('Yogur líquido sabor fresa Dia Láctea 1 Kg'), 'yogur_bebible');
+  assert.equal(classifyTypeKey('Yogur líquido piña y coco Hacendado 0% MG'), 'yogur_bebible');
+});
+test('yogur bebible não interfere com yogur natural plain', () => {
+  assert.equal(classifyTypeKey('Yogur natural Hacendado'), 'yogur_natural');
+  assert.equal(classifyTypeKey('Yogur griego Hacendado'), 'yogur_natural');
+});
+
+console.log('\nclassifyTypeKey — Sprint 264 galletas');
+test('galletas maria/digestive/chocolate cross-brand', () => {
+  assert.equal(classifyTypeKey('Galletas María dorada Hacendado'), 'galletas');
+  assert.equal(classifyTypeKey('Galletas Digestive Hacendado'), 'galletas');
+  assert.equal(classifyTypeKey('Galletas con chocolate Cuétara Campurrianas 417 g'), 'galletas');
+  assert.equal(classifyTypeKey('Galletas caramelizadas Lotus Biscoff'), 'galletas');
+});
+test('galletas OUT cheesecake/tarta/cono', () => {
+  assert.equal(classifyTypeKey('Cheesecake de galleta caramelizada Aldi'), null);
+  assert.equal(classifyTypeKey('Tarta galleta Oreo'), null);
+});
+test('galletas sem variante requerida → FORA', () => {
+  assert.equal(classifyTypeKey('Galletas Hacendado'), null);
+});
+
+console.log('\nclassifyTypeKey — Sprint 264 cerveza (S264b strict)');
+test('cerveza clásica Heineken/Mahou aceita', () => {
+  assert.equal(classifyTypeKey('Cerveza Heineken'), 'cerveza');
+  assert.equal(classifyTypeKey('Cerveza Mahou'), 'cerveza');
+});
+test('S264b cerveza OUT especial/sin-alcohol/tostada/trigo/radler/negra/IPA', () => {
+  // Boss fix 4: cerveza vira muito strict · só lager/rubia padrão.
+  assert.equal(classifyTypeKey('Cerveza especial Mahou'), null);
+  assert.equal(classifyTypeKey('Cerveza 0,0% sin alcohol tostada Mahou'), null);
+  assert.equal(classifyTypeKey('Cerveza sin gluten 0,0% sin alcohol tostada Mahou'), null);
+  assert.equal(classifyTypeKey('Cerveza negra Ambar'), null);
+  assert.equal(classifyTypeKey('Cerveza tostada Alhambra'), null);
+  assert.equal(classifyTypeKey('Cerveza de trigo Franziskaner'), null);
+  assert.equal(classifyTypeKey('Cerveza IPA Guinness'), null);
+  assert.equal(classifyTypeKey('Cerveza Radler Falke'), null);
+  assert.equal(classifyTypeKey('Cerveza reserva 1925 Alhambra'), null);
+});
+test('cerveza OUT aromatizada/sabor/marcas premium (S264b)', () => {
+  assert.equal(classifyTypeKey('Cerveza aromatizada Desperados'), null);
+  assert.equal(classifyTypeKey('Cerveza sabor limón Falke'), null);
+  assert.equal(classifyTypeKey('Cerveza Voll Damm'), null);
+  assert.equal(classifyTypeKey('Cerveza Corona Extra'), null);
+  assert.equal(classifyTypeKey('Cerveza 8.6 Belgian'), null);
+});
+
+// Sprint 264b: vino_tinto REMOVIDO do piloto (Boss VETO). Specs de vino
+// deletados · marca/D.O. define produto não commodity.
+
+console.log('\nclassifyTypeKey — Sprint 264 zumo (S264b sabor obrigatório)');
+test('zumo com sabor fruta cross-brand', () => {
+  assert.equal(classifyTypeKey('Zumo de naranja Hacendado'), 'zumo');
+  assert.equal(classifyTypeKey('Zumo de manzana Hacendado'), 'zumo');
+  assert.equal(classifyTypeKey('Zumo de naranja recién exprimido 1 L'), 'zumo');
+  assert.equal(classifyTypeKey('Zumo tropical Granini'), 'zumo');
+});
+test('S264b zumo sem sabor detectado → FORA', () => {
+  // Boss fix 5: sabor OBRIGATÓRIO. Nomes sem fruta explícita viram ambíguos.
+  assert.equal(classifyTypeKey('Zumo Dia'), null);
+  assert.equal(classifyTypeKey('Zumo con hierro ActivNutri'), null);
+  assert.equal(classifyTypeKey('Zumo vitaminado Frutaria'), null);
+});
+test('zumo OUT néctar/gazpacho/smoothie', () => {
+  assert.equal(classifyTypeKey('Néctar de naranja Don Simón'), null);
+  assert.equal(classifyTypeKey('Gazpacho Hacendado'), null);
+  assert.equal(classifyTypeKey('Smoothie tropical Alvalle'), null);
+});
+
+console.log('\nclassifyTypeKey — Sprint 264b harina frituras variante');
+test('S264b harina especial frituras → variante distinta de trigo genérico', () => {
+  assert.equal(classifyTypeKey('Harina semolosa de trigo Hacendado especial para fritos'), 'harina');
+  assert.equal(classifyTypeKey('Harina especial frituras Hacendado'), 'harina');
+  // Variant canon separa frituras de trigo puro
+  const variant1 = variantCanon('Harina semolosa de trigo Hacendado especial para fritos', 'harina');
+  const variant2 = variantCanon('Harina de trigo Hacendado', 'harina');
+  assert.notEqual(variant1, variant2);
+});
+
+console.log('\ncanonicalSize — Sprint 264b name-first p/ cats novas');
+test('cerveza: DIA packageSize=1000ml referência, name 33cl ganha', () => {
+  const size = canonicalSize('Cerveza Mahou 33 cl', 1000, 'MILLILITER', 'cerveza');
+  assert.equal(size.value, 330);
+  assert.equal(size.unit, 'ml');
+});
+test('cerveza: pack 12×330 name-first', () => {
+  const size = canonicalSize('Cerveza Mahou 12 x 330 ml', 1000, 'MILLILITER', 'cerveza');
+  assert.equal(size.value, 330);
+  assert.equal(size.pack, 12);
+});
+test('zumo: name-first', () => {
+  const size = canonicalSize('Zumo de naranja Hacendado 200 ml', 1000, 'MILLILITER', 'zumo');
+  assert.equal(size.value, 200);
+});
+test('leche legacy: DB-first preservado', () => {
+  // Nome sem tamanho + DB tem → usa DB.
+  const size = canonicalSize('Leche entera Hacendado brik', 1000, 'MILLILITER', 'leche-entera');
+  assert.equal(size.value, 1000);
 });
 
 console.log(`\n${pass} pass · ${fail} fail`);

@@ -430,6 +430,108 @@ function classifyDetergente(norm) {
 }
 
 // ────────────────────────────────────────────────────────────
+// Sprint 264 (ADR 0074) — expand piloto equivalente +6 cats pra
+// bater meta Boss ≥5% multi-mercado (2.8% → ≥5%).
+// Cats: harina / salchichas / yogur_bebible / galletas / cerveza /
+// vino_tinto. Head-noun strict + variant obrigatória (onde cat é
+// fragmentada, como galletas) + guards OUT pro ruído observado.
+// ────────────────────────────────────────────────────────────
+
+// Harina — Boss variantes: trigo/integral/maiz/espelta/avena/centeno/
+// garbanzo/arroz/almendra/reposteria/fuerza/sin_gluten. OUT: harina
+// preparada/mezcla para rebozar (produtos compostos · não puros).
+const HARINA_HEAD = /^harina\b/;
+const HARINA_VARIANT_REQUIRED =
+  /\b(trigo|integral|ma[ií]z|repost(er)?[ií]a|fuerza|sin\s+gluten|almendra|avena|centeno|espelta|garbanzo|arroz|semolosa|especial\s+(frituras?|fritos?))\b/;
+const HARINA_OUT =
+  /\b(preparad[oa]|mezcla\s+para|rebozar|tempura|bebida|lacteada|infantil|crujient[eo]|frita|frito|panificable|mix)\b/;
+
+function classifyHarina(norm) {
+  if (!HARINA_HEAD.test(norm)) return null;
+  if (HARINA_OUT.test(norm)) return null;
+  if (!HARINA_VARIANT_REQUIRED.test(norm)) return null;
+  return 'harina';
+}
+
+// Salchichas — cozidas/frankfurt/viena/bratwurst/pavo/pollo/cerdo.
+// OUT: salchicha en salsa/guisada/pate/crema (não comparável unit-price).
+const SALCHICHA_HEAD = /^salchichas?\b/;
+const SALCHICHA_OUT =
+  /\b(en\s+salsa|guisad[oa]s?|guiso|pat[eé]|crema|infantil|al\s+ajillo)\b/;
+
+function classifySalchicha(norm) {
+  if (!SALCHICHA_HEAD.test(norm)) return null;
+  if (SALCHICHA_OUT.test(norm)) return null;
+  return 'salchichas';
+}
+
+// Yogur bebible — deve rodar ANTES de classifyYogurNatural (classifyYogurNatural
+// aceita sabores no YOGUR_OUT); aqui `liquido|bebible|bebida` liberam sabor.
+const YOGUR_BEBIBLE_HEAD = /^yogur(t)?\b/;
+const YOGUR_BEBIBLE_REQUIRED = /\b(l[ií]quid[oa]|bebible|bebida)\b/;
+
+function classifyYogurBebible(norm) {
+  if (!YOGUR_BEBIBLE_HEAD.test(norm)) return null;
+  if (!YOGUR_BEBIBLE_REQUIRED.test(norm)) return null;
+  return 'yogur_bebible';
+}
+
+// Galletas — massively fragmented (438 prod). Variante OBRIGATÓRIA
+// (maria/digestive/choco/avena/integral/sin_gluten/relleno/salado/
+// mantequilla/caramelizadas/canela/principe/oreo/tostadas/tosta_rica).
+// OUT: tartaleta/cheesecake/cono/cucurucho/pastel · produtos derivados.
+const GALLETA_HEAD = /^galletas?\b/;
+const GALLETA_VARIANT_REQUIRED =
+  /\b(mar[ií]a|digestive|chocolate|avena|integral|sin\s+gluten|rellenas?|saladas?|mantequilla|caramelizadas?|canela|principe|pr[ií]ncipe|oreo|tostadas?|tosta\s+rica|belgas?|mini|infantil|cl[aá]sicas?)\b/;
+const GALLETA_OUT =
+  /\b(cheesecake|tarta|pastel|cono|cucurucho|cucharita|bomba|pan\s+de\s+galleta|cheese\s*cake)\b/;
+
+function classifyGalleta(norm) {
+  if (!GALLETA_HEAD.test(norm)) return null;
+  if (GALLETA_OUT.test(norm)) return null;
+  if (!GALLETA_VARIANT_REQUIRED.test(norm)) return null;
+  return 'galletas';
+}
+
+// Cerveza — Sprint 264b (Boss VETO #265): strict lager/clásica/rubia mesmo
+// formato exato. Excluir especial/radler/sin/tostada/trigo/reserva/sabor/
+// IPA/negra. OUT massivamente expandido · OK se o produto não casa (meta
+// precisão > recall em cerveza).
+const CERVEZA_HEAD = /^cerveza\b/;
+// Nota: lightNormalize strip `.`,`,` → "0,0%" vira "0 0" · match com e sem.
+const CERVEZA_OUT =
+  /\b(sabor|aromatizad[oa]|michelada|con\s+lim[oó]n|kit|regalo|vaso|copa|accesorio|caja\s+regalo|artesan[oa]|sin\s+(alcohol|filtrar|gluten)|alcohol|0\s*0|0%|00%|tostada|trigo|negra|ipa|especial|reserva|radler|premium|roja|roja\s+amer|desperados|8\s*\.?\s*6|corona|voll\s+damm|cruzcampo|doble\s+malta|extra\s+1906|5\s+estrellas|shandy)\b/;
+
+function classifyCerveza(norm) {
+  if (!CERVEZA_HEAD.test(norm)) return null;
+  if (CERVEZA_OUT.test(norm)) return null;
+  return 'cerveza';
+}
+
+// Sprint 264b: vino_tinto REMOVIDO do piloto (Boss VETO).
+// Marca/D.O. define produto, não commodity equivalente.
+// Expansão vino_* mantida no VINO_TINTO_VARIANT_PATTERNS como dead code
+// não referenciado — removida junto com pattern map dispatch.
+
+// Zumo (juice) — Sprint 264b (Boss fix 5): sabor fruta OBRIGATÓRIO.
+// Sem detecção de fruta no nome, não agrupa (grupos mistos tropical/
+// mandarina/vitaminados detectados no dry-run Boss).
+const ZUMO_HEAD = /^zumo\b/;
+const ZUMO_OUT =
+  /\b(n[eé]ctar|gazpacho|salmorejo|smoothie|concentrad[oa]|vegetal\s+con|sin\s+az[uú]car\s+añadid[oa]|hierro|electrolitos|vitamin|funcional|energ[eé]tico)\b/;
+const ZUMO_FRUTA_REQUIRED =
+  /\b(naranja|manzana|melocot[oó]n|pi[nñ]a|tomate|uva|clementina|mango|limon|lim[oó]n|pomelo|fresa|maracuy[aá]|tropical|multifrutas?|mezcla\s+de\s+frutas)\b/;
+
+function classifyZumo(norm) {
+  if (!ZUMO_HEAD.test(norm)) return null;
+  if (ZUMO_OUT.test(norm)) return null;
+  // Sprint 264b: sabor fruta obrigatória · sem isso, bucket vira ambíguo
+  // (ex: "Zumo Dia Tropical" · "Zumo con hierro ActivNutri").
+  if (!ZUMO_FRUTA_REQUIRED.test(norm)) return null;
+  return 'zumo';
+}
+
+// ────────────────────────────────────────────────────────────
 // Public API
 // ────────────────────────────────────────────────────────────
 
@@ -439,10 +541,22 @@ function classifyDetergente(norm) {
  * preservando "sin", "con", "de", "en" — os classifiers dependem desses
  * tokens pra discriminar (ex: "con gas" fora, "en aceite" head-noun fail).
  */
+// Sprint 264b (Boss fix 4): cerveza premium brands (escapam CERVEZA_OUT
+// porque stripBrandLight remove brand antes do OUT check). Lista
+// pre-strip: nome lightNorm contém marca premium → cerveza FORA.
+// Note: lightNormalize strips `.` → "8.6" vira "8 6". Match both com e sem.
+const CERVEZA_PREMIUM_BRANDS =
+  /\b(voll\s+damm|8\s*\.?\s*6|corona|desperados|cruzcampo|budweiser|pilsner|franz|alhambra)\b/i;
+
 export function classifyTypeKey(name, brand = null) {
   if (!name) return null;
   const effBrand = brand ?? extractBrand(name);
-  const norm = stripBrandLight(lightNormalize(name), effBrand);
+  const lightNorm = lightNormalize(name);
+  // S264b: cerveza + premium brand → FORA (antes de stripBrand).
+  if (/^cerveza\b/.test(lightNorm) && CERVEZA_PREMIUM_BRANDS.test(lightNorm)) {
+    return null;
+  }
+  const norm = stripBrandLight(lightNorm, effBrand);
   return (
     classifyLeche(norm) ??
     classifyAgua(norm) ??
@@ -453,6 +567,8 @@ export function classifyTypeKey(name, brand = null) {
     classifyArroz(norm) ??
     classifyPasta(norm) ??
     classifyAzucar(norm) ??
+    // Sprint 264: yogur_bebible ANTES yogur_natural (YOGUR_OUT dropa sabores).
+    classifyYogurBebible(norm) ??
     classifyYogurNatural(norm) ??
     classifyTomateFrito(norm) ??
     // Sprint 260 (ADR 0064) — expand +2 cats.
@@ -464,32 +580,56 @@ export function classifyTypeKey(name, brand = null) {
     classifyPollo(norm) ??
     classifyPapelHigienico(norm) ??
     classifyVerdurasCongeladas(norm) ??
-    classifyDetergente(norm)
+    classifyDetergente(norm) ??
+    // Sprint 264 (ADR 0074) — expand pilot. Sprint 264b VETO vino_tinto.
+    classifyHarina(norm) ??
+    classifySalchicha(norm) ??
+    classifyGalleta(norm) ??
+    classifyCerveza(norm) ??
+    classifyZumo(norm)
   );
 }
 
 /**
- * Size canonical — Sprint 260c (Boss VETO S260/S260b apply): prioriza
- * `parseSize(name)` pra capturar multipack ("N x M g/L"). sizeFromDb
- * (padrão S245b rule 6) continua fallback quando o name não tem size.
+ * Size canonical — Sprint 260c + Sprint 264b.
  *
- * Motivo: adapters guardam `packageSize=52 packageUnit=GRAM` pra
- * "Atún Isabel 6 x 52 g" — DB preserva só a unidade, não o pack.
- * sizeFromDb produz `{value:52, unit:'g', pack:1}` idêntico ao single
- * "Atún Isabel 52 g", misturando SKUs distintos no mesmo bucket.
+ * S260c: `parseSize(name)` prioritário pra multipack ("N x M g/L"), senão
+ * `sizeFromDb` padrão S245b rule 6.
  *
- * parseSize(name) detecta multipack via regex `N x M UNIT` e retorna
- * `{value:M, unit, pack:N}`. sizeCanon serializa `×N` quando pack>1,
- * então buckets ficam separados (`52g` vs `52g×6`).
+ * Sprint 264b (Boss fix 1): pra typeKeys das cats novas, `parseSize(name)`
+ * é prioridade SEMPRE (single OR multipack), não só multipack. Motivo:
+ * DIA guarda package_size = 1L referência pra TODOS produtos cerveza
+ * (data: "Mahou 33 cl" + "1 L" ambos têm packageSize=1000 ml no DB).
+ * sizeFromDb então mistura "Mahou 33 cl" com "Dia Ramblers 50 cl" com
+ * "1 L" tudo em [cerveza · 1000ml] bucket. Name sempre tem o tamanho
+ * real → preferir name.
  *
- * Caveat: single-pack products cujo name omite size caem em sizeFromDb
- * normalmente. Null → caller descarta do piloto.
+ * Scope: cats onde DB é observado unreliable no probe prod 2026-12-03.
+ * Cats legacy (leche, aceite, pan, etc.) seguem DB-first (S245b rule 6).
  */
-export function canonicalSize(name, packageSize, packageUnit) {
+const NAME_FIRST_SIZE_TYPES = new Set([
+  'cerveza',
+  'zumo',
+  'galletas',
+  'harina',
+  'salchichas',
+  'yogur_bebible',
+]);
+
+// S264b: cats onde DB é inflado/referência arbitrária (DIA packageSize=1L
+// pra toda cerveza, Mercadona 3.96L = total pack sem pack). Pra esses,
+// name-only — se não parseia do nome, FORA (não cair em DB fallback).
+const NAME_ONLY_SIZE_TYPES = new Set(['cerveza']);
+
+export function canonicalSize(name, packageSize, packageUnit, typeKey = null) {
   const fromName = parseSize(name);
-  // S260c: multipack só vem do name (DB guarda unidade). Prioritário.
-  if (fromName && fromName.pack > 1) return fromName;
-  // S245b (ADR 0047 rule 6): single-pack → DB authoritative.
+  const nameOnly = typeKey && NAME_ONLY_SIZE_TYPES.has(typeKey);
+  const nameFirstAlways = typeKey && NAME_FIRST_SIZE_TYPES.has(typeKey);
+  // S264b fix 1: cerveza drop se nome não tem size (DB não é confiável).
+  if (nameOnly) return fromName; // null → caller droppedBySize
+  // S264b: name-first pra cats novas. S260c: name-first pra multipack sempre.
+  if (fromName && (nameFirstAlways || fromName.pack > 1)) return fromName;
+  // S245b (ADR 0047 rule 6): legacy cats → DB authoritative.
   const fromDb = sizeFromDb(packageSize, packageUnit);
   if (fromDb) return fromDb;
   return fromName;
@@ -789,6 +929,111 @@ const DETERGENTE_VARIANT_PATTERNS = {
   detergente_sensible: /\b(pieles?\s+sensibles?|hipoalerg[eé]nico)\b/i,
 };
 
+// Sprint 264 (ADR 0074) + S264b fix 7 — harina variants: cereal +
+// funcionalidade. "especial frituras" / "especial fritos" vira variante
+// separada de trigo genérico (uso culinário distinto).
+const HARINA_VARIANT_PATTERNS = {
+  harina_trigo: /\btrigo\b/i,
+  harina_integral: /\bintegral\b/i,
+  harina_maiz: /\bma[ií]z\b/i,
+  harina_reposteria: /\brepost(er)?[ií]a\b/i,
+  harina_fuerza: /\bfuerza\b/i,
+  harina_sin_gluten: /\bsin\s+gluten\b/i,
+  harina_almendra: /\balmendra\b/i,
+  harina_avena: /\bavena\b/i,
+  harina_centeno: /\bcenteno\b/i,
+  harina_espelta: /\bespelta\b/i,
+  harina_garbanzo: /\bgarbanzo\b/i,
+  harina_arroz: /\barroz\b/i,
+  harina_semolosa: /\bsemolosa\b/i,
+  // S264b (Boss fix 7): "especial frituras/fritos" vira variante própria.
+  harina_frituras: /\bespecial\s+(frituras?|fritos?)\b/i,
+};
+
+// Sprint 264 (ADR 0074) — salchichas variants: tipo + carne.
+const SALCHICHA_VARIANT_PATTERNS = {
+  salchicha_frankfurt: /\bfrankfurt\b/i,
+  salchicha_viena: /\bviena\b/i,
+  salchicha_bratwurst: /\bbratwurst\b/i,
+  salchicha_bocata: /\bbocata\b/i,
+  salchicha_pavo: /\bpavo\b/i,
+  salchicha_pollo: /\bpollo\b/i,
+  salchicha_cerdo: /\bcerdo\b/i,
+  salchicha_ternera: /\bternera\b/i,
+  salchicha_ahumada: /\bahumad[oa]\b/i,
+  salchicha_queso: /\bqueso\b/i,
+  salchicha_cocida: /\bcocid[oa]s?\b/i,
+  salchicha_vegana: /\b(vegan[oa]|vegetal|veggie)\b/i,
+};
+
+// Sprint 264 (ADR 0074) — yogur_bebible: sabor + light axes.
+const YOGUR_BEBIBLE_VARIANT_PATTERNS = {
+  yogur_bebible_natural: /\bnatural\b/i,
+  yogur_bebible_fresa: /\bfresa\b/i,
+  yogur_bebible_mango: /\bmango\b/i,
+  yogur_bebible_pina: /\bpi[nñ]a\b/i,
+  yogur_bebible_coco: /\bcoco\b/i,
+  yogur_bebible_platano: /\bpl[aá]tano\b/i,
+  yogur_bebible_frutos: /\bfrutos\s+(silvestres|rojos|bosque)\b/i,
+  yogur_bebible_chocolate: /\bchocolate\b/i,
+  yogur_bebible_vainilla: /\bvainilla\b/i,
+  yogur_bebible_sin_azucar: /\b(sin\s+az[uú]car|0%\s+az[uú]cares?)\b/i,
+  yogur_bebible_mg_cero: /\b0%\s+mg\b/i,
+};
+
+// Sprint 264 (ADR 0074) — galletas variants: tipo discrimina bucket.
+const GALLETA_VARIANT_PATTERNS = {
+  galleta_maria: /\bmar[ií]a\b/i,
+  galleta_digestive: /\bdigestive\b/i,
+  galleta_chocolate: /\bchocolate\b/i,
+  galleta_avena: /\bavena\b/i,
+  galleta_integral: /\bintegral\b/i,
+  galleta_sin_gluten: /\bsin\s+gluten\b/i,
+  galleta_rellenas: /\brellenas?\b/i,
+  galleta_saladas: /\bsaladas?\b/i,
+  galleta_mantequilla: /\bmantequilla\b/i,
+  galleta_caramelizadas: /\bcaramelizadas?\b/i,
+  galleta_canela: /\bcanela\b/i,
+  galleta_principe: /\bpr[ií]ncipe\b/i,
+  galleta_oreo: /\boreo\b/i,
+  galleta_tostadas: /\btostadas?\b/i,
+  galleta_tosta_rica: /\btosta\s+rica\b/i,
+  galleta_belgas: /\bbelgas?\b/i,
+};
+
+// Sprint 264 (ADR 0074) — cerveza variants: alcool + estilo.
+const CERVEZA_VARIANT_PATTERNS = {
+  cerveza_sin_alcohol: /\b(sin\s+alcohol|0\s*,\s*0\s*%?|0%)\b/i,
+  cerveza_sin_gluten: /\bsin\s+gluten\b/i,
+  cerveza_tostada: /\btostada\b/i,
+  cerveza_rubia: /\brubia\b/i,
+  cerveza_negra: /\bnegra\b/i,
+  cerveza_ipa: /\bipa\b/i,
+  cerveza_trigo: /\btrigo\b/i,
+  cerveza_lager: /\blager\b/i,
+  cerveza_especial: /\bespecial\b/i,
+  cerveza_premium: /\bpremium\b/i,
+  cerveza_reserva: /\breserva\b/i,
+  cerveza_radler: /\bradler\b/i,
+};
+
+// Sprint 264 (ADR 0074) — zumo variants: fruta + exprimido vs UHT.
+const ZUMO_VARIANT_PATTERNS = {
+  zumo_naranja: /\bnaranja\b/i,
+  zumo_manzana: /\bmanzana\b/i,
+  zumo_melocoton: /\bmelocot[oó]n\b/i,
+  zumo_pina: /\bpi[nñ]a\b/i,
+  zumo_tomate: /\btomate\b/i,
+  zumo_uva: /\buva\b/i,
+  zumo_clementina: /\bclementina\b/i,
+  zumo_mango: /\bmango\b/i,
+  zumo_exprimido: /\b(reci[eé]n\s+)?exprimid[oa]\b/i,
+  zumo_eco: /\b(eco|ecol[oó]gico|bio)\b/i,
+};
+
+// Sprint 264b: VINO_TINTO_VARIANT_PATTERNS REMOVIDO (Boss VETO vino_tinto
+// do piloto · marca/D.O. define produto não commodity).
+
 function variantPatternsFor(typeKey) {
   if (!typeKey) return null;
   if (typeKey.startsWith('leche-')) return LECHE_VARIANT_PATTERNS;
@@ -810,6 +1055,13 @@ function variantPatternsFor(typeKey) {
   if (typeKey === 'papel_higienico') return PAPEL_VARIANT_PATTERNS;
   if (typeKey.startsWith('verdura_')) return VERDURAS_VARIANT_PATTERNS;
   if (typeKey.startsWith('detergente_')) return DETERGENTE_VARIANT_PATTERNS;
+  // Sprint 264 (ADR 0074) — expand +6 cats.
+  if (typeKey === 'harina') return HARINA_VARIANT_PATTERNS;
+  if (typeKey === 'salchichas') return SALCHICHA_VARIANT_PATTERNS;
+  if (typeKey === 'yogur_bebible') return YOGUR_BEBIBLE_VARIANT_PATTERNS;
+  if (typeKey === 'galletas') return GALLETA_VARIANT_PATTERNS;
+  if (typeKey === 'cerveza') return CERVEZA_VARIANT_PATTERNS;
+  if (typeKey === 'zumo') return ZUMO_VARIANT_PATTERNS;
   return null;
 }
 
