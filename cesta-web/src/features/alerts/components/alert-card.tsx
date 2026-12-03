@@ -12,6 +12,7 @@ import {
   useToggleAlert,
 } from "@/features/alerts/hooks/use-alerts";
 import type { Alert } from "@/features/alerts/types/alert.types";
+import { shouldUnoptimizeImage } from "@/lib/image-hosts";
 import { cn, formatPrice } from "@/lib/utils";
 
 type TFn = (key: string, values?: Record<string, string>) => string;
@@ -50,6 +51,7 @@ export function AlertCard({ alert }: AlertCardProps) {
               alt=""
               fill
               sizes="56px"
+              unoptimized={shouldUnoptimizeImage(alert.productImageUrl)}
               className="object-cover"
             />
           ) : (

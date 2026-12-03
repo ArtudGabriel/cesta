@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
+import { shouldUnoptimizeImage } from "@/lib/image-hosts";
 import { formatPrice } from "@/lib/utils";
 import { useExpensesTopProducts } from "@/features/expenses/hooks/use-expenses";
 import type { Period } from "@/features/expenses/types/expense.types";
@@ -69,6 +70,7 @@ export function TopProductsCard({ period }: Props) {
                     alt=""
                     fill
                     sizes="40px"
+                    unoptimized={shouldUnoptimizeImage(p.imageUrl)}
                     className="object-cover"
                   />
                 ) : null}
