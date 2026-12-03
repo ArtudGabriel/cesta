@@ -1134,6 +1134,26 @@ test('salchichas OUT en salsa/guisada/pate', () => {
   assert.equal(classifyTypeKey('Salchichas guisadas Litoral'), null);
   assert.equal(classifyTypeKey('Paté de salchicha La Piara'), null);
 });
+test('S264c salchichas variante OBRIGATÓRIA + al peso FORA', () => {
+  // Boss fix 2: bare "Salchichas BIKAIN" sem variant → FORA.
+  assert.equal(classifyTypeKey('Salchichas BIKAIN'), null);
+  // "al peso" granel → FORA.
+  assert.equal(classifyTypeKey('Salchichas al peso Hacendado'), null);
+  // "Salchichas vacuno BIKAIN" + "Salchichas bockwurst Dia" → agrupa.
+  assert.equal(classifyTypeKey('Salchichas vacuno BIKAIN'), 'salchichas');
+  assert.equal(classifyTypeKey('Salchichas bockwurst Dia'), 'salchichas');
+});
+test('S264c cerveza rosé/maestra/excepcional FORA', () => {
+  assert.equal(classifyTypeKey('Cerveza Mahou Maestra'), null);
+  assert.equal(classifyTypeKey('Cerveza rosé Mahou'), null);
+  assert.equal(classifyTypeKey('Cerveza rose Mahou'), null);
+  assert.equal(classifyTypeKey('Cerveza excepcional Alhambra'), null);
+  assert.equal(classifyTypeKey('Cerveza edición limitada Estrella'), null);
+});
+test('S264c harina Fritos bare (Froiz) é variante válida', () => {
+  assert.equal(classifyTypeKey('Harina Fritos Froiz'), 'harina');
+  assert.equal(classifyTypeKey('Harina frituras Hacendado'), 'harina');
+});
 
 console.log('\nclassifyTypeKey — Sprint 264 yogur_bebible (prioridade sobre yogur_natural)');
 test('yogur líquido ANTES yogur natural', () => {

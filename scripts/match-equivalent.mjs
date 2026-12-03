@@ -267,10 +267,25 @@ function bucketize(rows) {
   };
 }
 
+// Sprint 264c (Boss fix 1+5): cats onde variantKey vazio = bucket ambíguo
+// (zumo tropical/plátano/maracuyá sem variant pattern cai mesmo bucket
+// apesar sabores distintos; galletas sem variant cookies×animals). Filtrar
+// bucket onde variantKey está vazio pra esses typeKeys.
+const VARIANT_REQUIRED_TYPES = new Set([
+  'zumo',
+  'galletas',
+  'salchichas',
+  'harina',
+]);
+
 function filterGroups(buckets) {
   const groups = [];
   for (const b of buckets.values()) {
     if (b.members.length < 2) continue;
+    // S264c: variant obrigatória pra cats onde vazio = ambíguo.
+    if (VARIANT_REQUIRED_TYPES.has(b.typeKey) && (!b.variantKey || b.variantKey === '')) {
+      continue;
+    }
     const brands = new Set(
       b.members.map((m) => (m.brand ?? '').toLowerCase()).filter(Boolean),
     );
