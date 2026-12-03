@@ -78,7 +78,9 @@ async function main() {
     // Candidates: DIA ativos, imageUrl=null, sourceImageUrl non-null.
     // Inclui produtos no backoff (failCount=5 pós bump 403): o 403 era
     // download datacenter · hotlink via browser residencial funciona.
-    const rows = await prisma.$queryRawUnsafe(`
+    // Reviewer S263 (nit L107): query sem user input, mas usar tagged
+    // `$queryRaw` evita o "Unsafe" mesmo com SQL literal.
+    const rows = await prisma.$queryRaw`
       SELECT pr.id, pr.name, pr.source_image_url
       FROM products pr
       JOIN product_prices pp ON pp.product_id = pr.id AND pp.deleted_at IS NULL
@@ -88,7 +90,7 @@ async function main() {
         AND pr.source_image_url IS NOT NULL
       GROUP BY pr.id, pr.name, pr.source_image_url
       ORDER BY pr.created_at ASC
-    `);
+    `;
 
     console.log(`\nCandidatos DIA hotlink: ${rows.length}`);
 

@@ -1,6 +1,6 @@
 # ADR 0070 — DIA hotlink fallback (S263)
 
-**Status**: Proposto
+**Status**: Aceito (aplicado em prod 2026-12-03 · 2308 UPDATE)
 **Data**: 2026-12-03
 **Sprint**: S263 (Boss MVP Bloco 2 fotos · DIA 403 fix)
 **Autor**: Dev (Cesta banda)
