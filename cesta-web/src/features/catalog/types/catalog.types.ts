@@ -83,5 +83,11 @@ export interface Paginated<T> {
       total: number;
       totalPages: number;
     };
+    // Sprint 265-1: fuzzy fallback flag — backend disparou pg_trgm pós
+    // zero match ILIKE (typo tipo "lecge" → "leche").
+    fuzzy?: {
+      fallback: true;
+      query: string;
+    };
   };
 }

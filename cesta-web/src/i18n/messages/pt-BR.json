@@ -283,7 +283,8 @@
       "removeRecent": "Remover do histórico"
     },
     "discountOff": "-{percent}%",
-    "discountOffAria": "Desconto de {percent} por cento"
+    "discountOffAria": "Desconto de {percent} por cento",
+    "fuzzyFallback": "Resultados similares a «{query}»"
   },
   "favorites": {
     "title": "Meus favoritos",
