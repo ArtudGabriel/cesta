@@ -146,9 +146,16 @@ const STORE_PRIVATE_LABEL = {
   aldi: 'Milsani',
 };
 
+// Sprint 260 (ADR 0064): Boss P0-CORE. Volume vem de equivalente marca
+// própria × marca própria. Antes (S245d) fallback só rodava pra huevos;
+// LIDL/Aldi/Eroski/Froiz private-label (Milbona · Milsani · Eroski ·
+// Froiz) vinha com `brand=null` em todos typeKeys e caía no gate
+// `brands.size < 2`. Agora o fallback aplica a TODOS typeKeys piloto
+// quando brand=null + exatamente 1 super (segurança: produto só vive
+// em 1 super conhecido → private label daquele super).
 function inferPrivateLabel(brand, typeKey, superSlugs) {
   if (brand) return brand;
-  if (typeKey !== 'huevos') return null;
+  if (!typeKey) return null;
   if (!Array.isArray(superSlugs) || superSlugs.length !== 1) return null;
   return STORE_PRIVATE_LABEL[superSlugs[0]] ?? null;
 }

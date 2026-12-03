@@ -271,6 +271,63 @@ function classifyTomateFrito(norm) {
 }
 
 // ────────────────────────────────────────────────────────────
+// Sprint 260 (ADR 0064) · atún em conserva piloto novo.
+// Discriminantes typeKey: líquido (aceite oliva | aceite girasol |
+// vegetal | natural | escabeche). Ventresca/anchoa/sardina FORA
+// (categorias próprias). Pate/crema de atún FORA (format).
+// ────────────────────────────────────────────────────────────
+const ATUN_HEAD = /^at[uú]n\b/;
+const ATUN_OUT =
+  /\b(ventresca|anchoa|sardina|caballa|bonito\s+del\s+norte|pat[eé]|crema\s+de\s+at[uú]n|salm[oó]n|melva|ahumado|marinad[oa])\b/;
+// Chave de líquido obrigatória.
+const ATUN_ACEITE_OLIVA = /\b(aceite\s+de\s+oliva|aceite\s+oliva)\b/;
+const ATUN_ACEITE_GIRASOL = /\baceite\s+(de\s+)?girasol\b/;
+const ATUN_ACEITE_VEGETAL = /\baceite\s+vegetal\b/;
+const ATUN_NATURAL = /\b(al\s+natural|natural)\b/;
+const ATUN_ESCABECHE = /\bescabeche\b/;
+
+function classifyAtun(norm) {
+  if (!ATUN_HEAD.test(norm)) return null;
+  if (ATUN_OUT.test(norm)) return null;
+  // Sprint 260 Boss rule: líquido obrigatório. Sem descriminante →
+  // ambíguo → FORA.
+  if (ATUN_ACEITE_OLIVA.test(norm)) return 'atun_aceite_oliva';
+  if (ATUN_ACEITE_GIRASOL.test(norm)) return 'atun_aceite_girasol';
+  if (ATUN_ACEITE_VEGETAL.test(norm)) return 'atun_aceite_vegetal';
+  if (ATUN_ESCABECHE.test(norm)) return 'atun_escabeche';
+  if (ATUN_NATURAL.test(norm)) return 'atun_natural';
+  return null;
+}
+
+// ────────────────────────────────────────────────────────────
+// Sprint 260 (ADR 0064) · café piloto novo.
+// typeKeys discriminam formato (molido/grano/capsulas/soluble)
+// porque preparo é diferente. Descafeinado/torrefacto/natural/mezcla
+// são variantes DENTRO do typeKey (axis separado).
+// ────────────────────────────────────────────────────────────
+const CAFE_HEAD = /^caf[eé]\b/;
+const CAFE_OUT =
+  /\b(aromatiz|saboriza|con\s+(leche|chocolate|vainilla|caramelo)|achicoria|cebada|ma[ií]z\s+tostado|cereales?)\b/;
+const CAFE_CAPSULAS = /\b(c[aá]psul|monodosis|dolce\s+gusto|nespresso|tassimo|senseo|pads?)\b/;
+const CAFE_GRANO = /\b(grano|granos|en\s+grano)\b/;
+const CAFE_SOLUBLE = /\b(soluble|instantaneo|instant[aá]neo|liofilizado)\b/;
+const CAFE_MOLIDO = /\b(molido|molienda|filtro|espresso)\b/;
+
+function classifyCafe(norm) {
+  if (!CAFE_HEAD.test(norm)) return null;
+  if (CAFE_OUT.test(norm)) return null;
+  // Order matters: cápsulas e grão discriminam antes (não
+  // confundir com solúvel/molido textual).
+  if (CAFE_CAPSULAS.test(norm)) return 'cafe_capsulas';
+  if (CAFE_GRANO.test(norm)) return 'cafe_grano';
+  if (CAFE_SOLUBLE.test(norm)) return 'cafe_soluble';
+  if (CAFE_MOLIDO.test(norm)) return 'cafe_molido';
+  // Café sem descrição explícita → ambíguo (pode ser molido
+  // default). FORA pra não contaminar.
+  return null;
+}
+
+// ────────────────────────────────────────────────────────────
 // Public API
 // ────────────────────────────────────────────────────────────
 
@@ -295,7 +352,10 @@ export function classifyTypeKey(name, brand = null) {
     classifyPasta(norm) ??
     classifyAzucar(norm) ??
     classifyYogurNatural(norm) ??
-    classifyTomateFrito(norm)
+    classifyTomateFrito(norm) ??
+    // Sprint 260 (ADR 0064) — expand +2 cats.
+    classifyAtun(norm) ??
+    classifyCafe(norm)
   );
 }
 
@@ -523,6 +583,32 @@ const TOMATE_VARIANT_PATTERNS = {
   tomate_bio: /\bbio\b/i,
 };
 
+// Sprint 260 (ADR 0064) — atún variants: pack-size axis independente
+// (lata individual vs pack-3 vs pack-8). Tamanho da lata já vai no
+// sizeCanon. Descafeinado/naval/baja-sal axes extras.
+const ATUN_VARIANT_PATTERNS = {
+  atun_baja_sal: /\b(baja\s+en\s+sal|bajo\s+en\s+sal)\b/i,
+  atun_sin_sal: /\bsin\s+sal\b/i,
+  atun_claro: /\b(claro|claros)\b/i,
+  atun_blanco: /\b(blanco|blancos)\b/i,
+  atun_rojo: /\brojo\b/i,
+  atun_rallado: /\brallado\b/i,
+};
+
+// Sprint 260 (ADR 0064) — café variants: descafeinado (axis separado),
+// natural/torrefacto/mezcla (perfil tostado), intensidad só quando
+// explícito.
+const CAFE_VARIANT_PATTERNS = {
+  cafe_descafeinado: /\b(descafeinad[oa]|sin\s+cafe[ií]na|descaf)\b/i,
+  cafe_natural: /\b(natural)\b/i,
+  cafe_torrefacto: /\btorrefact[oa]\b/i,
+  cafe_mezcla: /\bmezcla\b/i,
+  cafe_colombia: /\bcolombia\b/i,
+  cafe_etiopia: /\betiop[ií]a\b/i,
+  cafe_arabica: /\bar[aá]biga\b|\barabica\b/i,
+  cafe_robusta: /\brobusta\b/i,
+};
+
 function variantPatternsFor(typeKey) {
   if (!typeKey) return null;
   if (typeKey.startsWith('leche-')) return LECHE_VARIANT_PATTERNS;
@@ -535,6 +621,9 @@ function variantPatternsFor(typeKey) {
   if (typeKey === 'azucar') return AZUCAR_VARIANT_PATTERNS;
   if (typeKey === 'yogur_natural') return YOGUR_VARIANT_PATTERNS;
   if (typeKey === 'tomate_frito') return TOMATE_VARIANT_PATTERNS;
+  // Sprint 260 (ADR 0064) — atún · café.
+  if (typeKey.startsWith('atun_')) return ATUN_VARIANT_PATTERNS;
+  if (typeKey.startsWith('cafe_')) return CAFE_VARIANT_PATTERNS;
   return null;
 }
 
