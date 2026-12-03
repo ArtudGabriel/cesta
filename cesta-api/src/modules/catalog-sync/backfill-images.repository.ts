@@ -14,19 +14,44 @@ export interface BackfillProductSnapshot {
   deletedAt: Date | null;
 }
 
+// Sprint 262 (ADR 0069): backoff threshold · produto que falhou 5 vezes
+// sai da fila (precisa intervenção humana · fix adapter OR delete).
+const MAX_FAIL_COUNT = 5;
+
 @Injectable()
 export class BackfillImagesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  // Sprint 224 (MVP Bloco 2): prioriza produtos com sourceImageUrl non-null
-  // (adapters recentes Eroski/Froiz → scan resolve sem OFF). Produtos sem
-  // sourceImageUrl E com EAN seguem path OFF fallback.
+  /**
+   * Sprint 262 (ADR 0069) — starvation fix. Prioriza:
+   *   1. Produtos nunca tentados (imageAttemptedAt IS NULL) ·
+   *      scan limpo pega produtos novos antes de retry falhos.
+   *   2. Sort secundário: failCount ASC (menor número de falhas
+   *      vem primeiro · drena curva gradual).
+   *   3. Tie-break: sourceImageUrl non-null primeiro · depois
+   *      EAN non-null · depois createdAt ASC.
+   *
+   * Exclui produtos onde failCount >= MAX_FAIL_COUNT (backoff
+   * permanente até intervenção).
+   */
   findCandidates(limit: number): Promise<BackfillCandidate[]> {
     return this.prisma.product.findMany({
-      where: { imageUrl: null, deletedAt: null },
+      where: {
+        imageUrl: null,
+        deletedAt: null,
+        imageFailCount: { lt: MAX_FAIL_COUNT },
+      },
       select: { id: true, name: true, ean: true, sourceImageUrl: true },
       take: limit,
-      orderBy: [{ sourceImageUrl: { sort: 'desc', nulls: 'last' } }, { createdAt: 'asc' }],
+      orderBy: [
+        // Nunca tentado primeiro (drena pool novo antes de retry).
+        { imageAttemptedAt: { sort: 'asc', nulls: 'first' } },
+        // Menos falhas antes.
+        { imageFailCount: 'asc' },
+        // Prioriza quem tem sourceImageUrl (R2 direct).
+        { sourceImageUrl: { sort: 'desc', nulls: 'last' } },
+        { createdAt: 'asc' },
+      ],
     });
   }
 
@@ -38,9 +63,31 @@ export class BackfillImagesRepository {
   }
 
   async updateImageUrl(productId: string, imageUrl: string): Promise<void> {
+    // Sucesso: grava imageUrl, timestamp attempt, zera failCount + error.
     await this.prisma.product.update({
       where: { id: productId },
-      data: { imageUrl },
+      data: {
+        imageUrl,
+        imageAttemptedAt: new Date(),
+        imageFailCount: 0,
+        imageLastError: null,
+      },
+    });
+  }
+
+  /**
+   * Sprint 262 (ADR 0069): marca falha · incrementa failCount ·
+   * grava reason curta ('404', 'timeout', 'cdn-block', 'upload-fail',
+   * 'no-source') pra Boss diagnosticar via SQL.
+   */
+  async markAttemptFail(productId: string, reason: string): Promise<void> {
+    await this.prisma.product.update({
+      where: { id: productId },
+      data: {
+        imageAttemptedAt: new Date(),
+        imageFailCount: { increment: 1 },
+        imageLastError: reason.slice(0, 200),
+      },
     });
   }
 }

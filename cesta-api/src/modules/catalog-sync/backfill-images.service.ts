@@ -96,6 +96,10 @@ export class BackfillImagesService {
 
       if (!sourceUrl) {
         stats.fallback += 1;
+        // Sprint 262 (ADR 0069): marca tentativa pra tirar do topo da fila.
+        // Sem src E sem EAN útil = produto dead; failCount sobe → backoff
+        // após 5 ciclos.
+        await this.repo.markAttemptFail(p.id, 'no-source');
         continue;
       }
 
@@ -148,9 +152,11 @@ export class BackfillImagesService {
     sourceUrl: string,
   ): Promise<'uploaded' | 'errored'> {
     this.logger.log(`download → ${productId} src=${sourceUrl}`);
-    const bytes = await this.downloadBytes(sourceUrl);
-    if (!bytes) {
-      this.logger.warn(`download fail → ${productId}`);
+    const dl = await this.downloadBytes(sourceUrl);
+    if (!dl.bytes) {
+      this.logger.warn(`download fail → ${productId} reason=${dl.reason}`);
+      // Sprint 262 (ADR 0069): marca falha com reason pra diagnosticar.
+      await this.repo.markAttemptFail(productId, dl.reason);
       return 'errored';
     }
 
@@ -160,7 +166,7 @@ export class BackfillImagesService {
     try {
       const { url } = await this.storage.uploadImage({
         productId,
-        bytes,
+        bytes: dl.bytes,
         contentType,
         extension: ext,
       });
@@ -170,11 +176,22 @@ export class BackfillImagesService {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error(`upload fail → ${productId}: ${message}`);
+      await this.repo.markAttemptFail(productId, `upload-fail:${message.slice(0, 80)}`);
       return 'errored';
     }
   }
 
-  private async downloadBytes(url: string): Promise<Buffer | null> {
+  /**
+   * Sprint 262 (ADR 0069): retorna motivo da falha quando bytes=null.
+   *   - '404'      → status 404.
+   *   - 'http-4xx' → 4xx não-404 (bloqueio CDN · auth).
+   *   - 'http-5xx' → 5xx (CDN caiu · retry útil).
+   *   - 'timeout'  → abort após DOWNLOAD_TIMEOUT_MS.
+   *   - 'network'  → erro rede.
+   */
+  private async downloadBytes(
+    url: string,
+  ): Promise<{ bytes: Buffer | null; reason: string }> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
     try {
@@ -183,12 +200,22 @@ export class BackfillImagesService {
         signal: controller.signal,
       });
       clearTimeout(timeout);
-      if (!res.ok) return null;
+      if (!res.ok) {
+        const reason =
+          res.status === 404
+            ? '404'
+            : res.status >= 500
+              ? `http-${res.status}`
+              : `http-${res.status}`;
+        return { bytes: null, reason };
+      }
       const arr = await res.arrayBuffer();
-      return Buffer.from(arr);
-    } catch {
+      return { bytes: Buffer.from(arr), reason: 'ok' };
+    } catch (err) {
       clearTimeout(timeout);
-      return null;
+      const message = err instanceof Error ? err.message : String(err);
+      const reason = /aborted|abort/i.test(message) ? 'timeout' : 'network';
+      return { bytes: null, reason };
     }
   }
 }

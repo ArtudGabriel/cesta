@@ -13,7 +13,7 @@ function mockFetchSequence(responses: Array<Partial<Response>>): jest.Mock {
 
 type RepoMock = jest.Mocked<Pick<
   BackfillImagesRepository,
-  'findCandidates' | 'findSnapshot' | 'updateImageUrl'
+  'findCandidates' | 'findSnapshot' | 'updateImageUrl' | 'markAttemptFail'
 >>;
 
 function buildRepoMock(): RepoMock {
@@ -21,6 +21,8 @@ function buildRepoMock(): RepoMock {
     findCandidates: jest.fn(),
     findSnapshot: jest.fn(),
     updateImageUrl: jest.fn(),
+    // Sprint 262 (ADR 0069): starvation fix — mark fail + reason.
+    markAttemptFail: jest.fn(),
   };
 }
 

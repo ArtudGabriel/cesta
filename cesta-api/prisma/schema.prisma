@@ -198,6 +198,14 @@ model Product {
   description    String?
   imageUrl       String? @map("image_url")
   sourceImageUrl String? @map("source_image_url")
+  // Sprint 262 (ADR 0069): backfill starvation fix.
+  // imageAttemptedAt: timestamp da última tentativa (NULL = nunca tentado,
+  // scan prioriza esses). imageFailCount: nº de falhas acumuladas (backoff
+  // excludes >=5). imageLastError: razão curta da última falha ('404',
+  // 'timeout', 'cdn-block', 'upload-fail') pra Boss diagnosticar.
+  imageAttemptedAt DateTime? @map("image_attempted_at")
+  imageFailCount   Int       @default(0) @map("image_fail_count")
+  imageLastError   String?   @map("image_last_error")
   ean            String? @unique
 
   // Embalagem
