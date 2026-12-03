@@ -88,9 +88,14 @@ export function ProductDetailBody({ product }: { product: Product }) {
               </div>
             )}
           </div>
-          {product.nutriScore && (
-            <NutriScoreBadge grade={product.nutriScore.grade} size="lg" />
-          )}
+          {/* Sprint 265-2 (ADR 0076): render NutriScoreBadge mesmo sem
+              dado, mostrando "Sem dato" badge. Sem isso o header /produto
+              ficava sem sinal nutricional pra 22004/22025 produtos (99.9%). */}
+          <NutriScoreBadge
+            grade={product.nutriScore?.grade ?? null}
+            size="lg"
+            fallbackWhenNull
+          />
         </div>
         <div className="mt-4">
           {product.cheapestPrice !== null && (

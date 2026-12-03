@@ -6,6 +6,12 @@ interface NutriScoreBadgeProps {
   grade: NutriGrade | null;
   size?: "sm" | "md" | "lg";
   className?: string;
+  /**
+   * Sprint 265-2 (ADR 0076): quando grade é null, o default do componente
+   * é retornar null (listagem/cards). No detalhe de produto a UX pede um
+   * badge "Sem dato" visível. Caller passa `fallbackWhenNull` pra ativar.
+   */
+  fallbackWhenNull?: boolean;
 }
 
 const GRADE_COLORS: Record<NutriGrade, string> = {
@@ -22,13 +28,38 @@ const SIZE_CLASSES: Record<NonNullable<NutriScoreBadgeProps["size"]>, string> = 
   lg: "h-14 w-14 text-xl font-bold",
 };
 
+const FALLBACK_SIZE_CLASSES: Record<
+  NonNullable<NutriScoreBadgeProps["size"]>,
+  string
+> = {
+  sm: "h-6 px-2 text-[10px]",
+  md: "h-10 px-3 text-xs",
+  lg: "h-14 px-4 text-sm",
+};
+
 export function NutriScoreBadge({
   grade,
   size = "md",
   className,
+  fallbackWhenNull = false,
 }: NutriScoreBadgeProps) {
   const t = useTranslations("product.nutriScore");
-  if (grade === null) return null;
+  if (grade === null) {
+    if (!fallbackWhenNull) return null;
+    return (
+      <span
+        role="img"
+        aria-label={t("aria.noData")}
+        className={cn(
+          "inline-flex items-center justify-center rounded-md border border-border bg-surface font-semibold leading-none text-muted",
+          FALLBACK_SIZE_CLASSES[size],
+          className,
+        )}
+      >
+        {t("noData")}
+      </span>
+    );
+  }
   return (
     <span
       role="img"
