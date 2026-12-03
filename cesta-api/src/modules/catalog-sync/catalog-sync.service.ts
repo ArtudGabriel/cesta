@@ -18,6 +18,7 @@ import {
   BackfillImagesJob,
 } from './backfill-images.processor';
 import { CatalogSyncRepository } from './catalog-sync.repository';
+import { shouldEnqueueBackfill } from './should-enqueue-backfill';
 import { AlcampoAdapter } from './adapters/alcampo.adapter';
 import { AldiAdapter } from './adapters/aldi.adapter';
 import { CarrefourAdapter } from './adapters/carrefour.adapter';
@@ -213,10 +214,21 @@ export class CatalogSyncService {
           // Sprint 213 (ADR 0025): gated por BACKFILL_IMAGES_ENABLED env.
           // Default disabled em prod Render enquanto bandwidth outbound
           // está sob pressão. Habilitar via GitHub Actions cron OU script local.
+          //
+          // Sprint 263c (ADR 0070 follow-up): DIA hotlink grava
+          // `imageUrl = sourceImageUrl` (ambas apontam pro CDN DIA que
+          // retorna 403 em IP datacenter). Se enfileirar backfill nesses
+          // 2308 produtos a cada sync, o worker baixa 403 permanente e
+          // gasta Render KV + minutos GHA. Skip quando:
+          //   (a) alreadyHotlinked: product.imageUrl === raw.imageUrl → sync
+          //       continua apontando pro CDN DIA que o browser serve direto.
+          //   (b) imageFailCount >= 5: produto no backoff permanente (incluindo
+          //       os 403 DIA residuais pós S262 bump).
           if (
             isBackfillImagesEnabled(process.env.BACKFILL_IMAGES_ENABLED) &&
             raw.imageUrl &&
-            !this.storage.isManagedUrl(product.imageUrl)
+            !this.storage.isManagedUrl(product.imageUrl) &&
+            shouldEnqueueBackfill(product, raw.imageUrl)
           ) {
             await this.backfillImagesQueue.add(
               'from-source',
