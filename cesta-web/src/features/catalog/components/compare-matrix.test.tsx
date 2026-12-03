@@ -229,6 +229,123 @@ describe("CompareMatrix (Sprint 131)", () => {
     expect(unitCell.textContent).toContain("L");
   });
 
+  // ────────────────────────────────────────────────────────────
+  // Sprint 245e — colunas "Mismo" + "Equivalente" paralelas ao
+  // header "Producto" (desktop) + linhas separadas (mobile card).
+  // ────────────────────────────────────────────────────────────
+
+  it("S245e desktop: colunas 'Mismo' + 'Equivalente' aparecem paralelas ao header Producto", () => {
+    const products = [
+      makeProduct("p1", "Leche", [
+        { slug: "merc", name: "Mercadona", price: 1 },
+      ]),
+    ];
+    const { getByTestId } = renderWithProviders(
+      <CompareMatrix products={products} onRemove={() => undefined} />,
+    );
+    getByTestId("compare-matrix-header-same");
+    getByTestId("compare-matrix-header-equivalent");
+    // célula em cada linha também existe (mesmo quando produto não casa).
+    getByTestId("compare-matrix-same-p1");
+    getByTestId("compare-matrix-equivalent-p1");
+  });
+
+  it("S245e desktop: isSameProduct && canonicalGroupSize>1 renderiza badge verde", () => {
+    const products = [
+      makeProduct("p1", "Leche", [
+        { slug: "merc", name: "Mercadona", price: 1 },
+      ]),
+    ];
+    products[0].isSameProduct = true;
+    products[0].canonicalGroupSize = 3;
+    const { getByTestId } = renderWithProviders(
+      <CompareMatrix products={products} onRemove={() => undefined} />,
+    );
+    const cell = getByTestId("compare-matrix-same-p1");
+    expect(cell.getAttribute("data-state")).toBe("match");
+    const badge = getByTestId("compare-matrix-same-badge-p1");
+    expect(badge.className).toMatch(/bg-cesta-green/);
+    expect(badge.textContent).toContain("Confirmado · 3 supers");
+  });
+
+  it("S245e desktop: equivalentGroupId && equivalentCount>1 renderiza badge amarelo", () => {
+    const products = [
+      makeProduct("p1", "Leche", [
+        { slug: "merc", name: "Mercadona", price: 1 },
+      ]),
+    ];
+    products[0].equivalentGroupId = "grp_cross";
+    products[0].equivalentCount = 4;
+    const { getByTestId } = renderWithProviders(
+      <CompareMatrix products={products} onRemove={() => undefined} />,
+    );
+    const cell = getByTestId("compare-matrix-equivalent-p1");
+    expect(cell.getAttribute("data-state")).toBe("match");
+    const badge = getByTestId("compare-matrix-equivalent-badge-p1");
+    expect(badge.className).toMatch(/bg-amber/);
+    expect(badge.textContent).toContain("4 marcas");
+  });
+
+  it("S245e desktop: produto sem mesmo nem equivalente mostra '—' em ambas células", () => {
+    const products = [
+      makeProduct("p1", "Pan", [
+        { slug: "merc", name: "Mercadona", price: 1 },
+      ]),
+    ];
+    const { getByTestId, queryByTestId } = renderWithProviders(
+      <CompareMatrix products={products} onRemove={() => undefined} />,
+    );
+    const same = getByTestId("compare-matrix-same-p1");
+    const equiv = getByTestId("compare-matrix-equivalent-p1");
+    expect(same.getAttribute("data-state")).toBe("none");
+    expect(equiv.getAttribute("data-state")).toBe("none");
+    expect(same.textContent).toContain("—");
+    expect(equiv.textContent).toContain("—");
+    expect(queryByTestId("compare-matrix-same-badge-p1")).toBeNull();
+    expect(queryByTestId("compare-matrix-equivalent-badge-p1")).toBeNull();
+  });
+
+  it("S245e mobile: card rende 2 linhas 'Mesmo' + 'Equivalente' antes supermarkets", () => {
+    const products = [
+      makeProduct("p1", "Leche", [
+        { slug: "merc", name: "Mercadona", price: 1 },
+      ]),
+    ];
+    products[0].isSameProduct = true;
+    products[0].canonicalGroupSize = 2;
+    products[0].equivalentGroupId = "grp_eq";
+    products[0].equivalentCount = 3;
+    const { getByTestId } = renderWithProviders(
+      <CompareMatrix products={products} onRemove={() => undefined} />,
+    );
+    const groups = getByTestId("compare-matrix-mobile-groups-p1");
+    const same = getByTestId("compare-matrix-mobile-same-p1");
+    const equiv = getByTestId("compare-matrix-mobile-equivalent-p1");
+    // ambas pertencem ao mesmo bloco 'dl'.
+    expect(groups.contains(same)).toBe(true);
+    expect(groups.contains(equiv)).toBe(true);
+    expect(same.getAttribute("data-state")).toBe("match");
+    expect(equiv.getAttribute("data-state")).toBe("match");
+    // ordem: 'mismo' vem antes de 'equivalente'.
+    const children = Array.from(groups.children);
+    expect(children.indexOf(same)).toBeLessThan(children.indexOf(equiv));
+  });
+
+  it("S245e mobile: produto standalone mostra '—' em ambas linhas", () => {
+    const products = [
+      makeProduct("p1", "Pan", [
+        { slug: "merc", name: "Mercadona", price: 1 },
+      ]),
+    ];
+    const { getByTestId } = renderWithProviders(
+      <CompareMatrix products={products} onRemove={() => undefined} />,
+    );
+    const same = getByTestId("compare-matrix-mobile-same-p1");
+    const equiv = getByTestId("compare-matrix-mobile-equivalent-p1");
+    expect(same.getAttribute("data-state")).toBe("none");
+    expect(equiv.getAttribute("data-state")).toBe("none");
+  });
+
   it("S174: sort toggle ASC→DESC inverte ordem colunas", () => {
     const products = [
       makeProduct("p1", "Leche", [

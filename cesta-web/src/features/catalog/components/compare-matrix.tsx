@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCircle2, Shuffle, X } from "lucide-react";
 import Image from "next/image";
 import { useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
@@ -12,6 +12,22 @@ import type { PriceByMarket, Product } from "../types/catalog.types";
 interface CompareMatrixProps {
   products: Product[];
   onRemove: (productId: string) => void;
+}
+
+interface GroupMeta {
+  isSame: boolean;
+  sameCount: number;
+  isEquivalent: boolean;
+  equivalentCount: number;
+}
+
+function groupMetaFor(product: Product): GroupMeta {
+  const sameCount = product.canonicalGroupSize ?? 1;
+  const isSame = product.isSameProduct === true && sameCount > 1;
+  const equivalentCount = product.equivalentCount ?? 1;
+  const isEquivalent =
+    product.equivalentGroupId != null && equivalentCount > 1;
+  return { isSame, sameCount, isEquivalent, equivalentCount };
 }
 
 type SortDir = "asc" | "desc";
@@ -37,6 +53,14 @@ interface SupermarketCol {
  * - Tablet (sm 640-1024px): tabela com horizontal scroll + sticky coluna
  *   produto + gradient fade na borda direita como indicador de scroll.
  * - Desktop (lg 1024px+): tabela completa, mesmo min-w garante grid igual.
+ *
+ * Sprint 245e: colunas "Mismo" + "Equivalente" paralelas entre Produto e
+ * supermarkets. Mobile: bloco de 2 linhas "Mismo producto" + "Equivalente"
+ * dentro do card, antes da lista de supermarkets. Separa visualmente os
+ * dois conceitos de agrupamento (verde S244 canonical / âmbar S245 equiv).
+ * `isSameProduct && canonicalGroupSize > 1` dispara verde; `equivalentGroupId
+ * && equivalentCount > 1` dispara âmbar. Produto fora dos dois grupos mostra
+ * fallback "—".
  */
 export function CompareMatrix({ products, onRemove }: CompareMatrixProps) {
   const t = useTranslations("compare");
@@ -158,6 +182,20 @@ export function CompareMatrix({ products, onRemove }: CompareMatrixProps) {
             >
               {t("matrixProductHeader")}
             </th>
+            <th
+              scope="col"
+              className="whitespace-nowrap px-3 py-2 text-center font-display text-xs font-bold uppercase tracking-wider text-muted"
+              data-testid="compare-matrix-header-same"
+            >
+              {t("matrixSameHeader")}
+            </th>
+            <th
+              scope="col"
+              className="whitespace-nowrap px-3 py-2 text-center font-display text-xs font-bold uppercase tracking-wider text-muted"
+              data-testid="compare-matrix-header-equivalent"
+            >
+              {t("matrixEquivalentHeader")}
+            </th>
             {columns.map((col) => (
               <th
                 key={col.supermarketSlug}
@@ -182,6 +220,7 @@ export function CompareMatrix({ products, onRemove }: CompareMatrixProps) {
         <tbody>
           {products.map((product) => {
             const cheapest = cheapestPriceFor(product);
+            const meta = groupMetaFor(product);
             return (
               <tr
                 key={product.id}
@@ -216,6 +255,42 @@ export function CompareMatrix({ products, onRemove }: CompareMatrixProps) {
                     </div>
                   </div>
                 </th>
+                <td
+                  className="px-3 py-3 text-center"
+                  data-testid={`compare-matrix-same-${product.id}`}
+                  data-state={meta.isSame ? "match" : "none"}
+                >
+                  {meta.isSame ? (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-pill bg-cesta-green px-2 py-0.5 text-[10px] font-semibold text-white"
+                      data-testid={`compare-matrix-same-badge-${product.id}`}
+                    >
+                      <CheckCircle2 className="h-3 w-3" aria-hidden />
+                      {t("matrixSameValue", { count: meta.sameCount })}
+                    </span>
+                  ) : (
+                    <span className="text-xs text-muted">—</span>
+                  )}
+                </td>
+                <td
+                  className="px-3 py-3 text-center"
+                  data-testid={`compare-matrix-equivalent-${product.id}`}
+                  data-state={meta.isEquivalent ? "match" : "none"}
+                >
+                  {meta.isEquivalent ? (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-pill bg-amber px-2 py-0.5 text-[10px] font-semibold text-white"
+                      data-testid={`compare-matrix-equivalent-badge-${product.id}`}
+                    >
+                      <Shuffle className="h-3 w-3" aria-hidden />
+                      {t("matrixEquivalentValue", {
+                        count: meta.equivalentCount,
+                      })}
+                    </span>
+                  ) : (
+                    <span className="text-xs text-muted">—</span>
+                  )}
+                </td>
                 {columns.map((col) => {
                   const price = product.prices.find(
                     (p) => p.supermarketSlug === col.supermarketSlug,
@@ -296,7 +371,9 @@ function MatrixMobileCard({
   onRemove,
   removeLabel,
 }: MatrixMobileCardProps) {
+  const t = useTranslations("compare");
   const cheapest = cheapestPriceFor(product);
+  const meta = groupMetaFor(product);
   return (
     <article
       className="rounded-card border border-border bg-white shadow-sm"
@@ -331,6 +408,47 @@ function MatrixMobileCard({
           <X className="h-4 w-4" />
         </button>
       </header>
+      <dl
+        className="divide-y divide-neutral-100 border-t border-neutral-100"
+        data-testid={`compare-matrix-mobile-groups-${product.id}`}
+      >
+        <div
+          className="flex items-center justify-between px-3 py-2 text-xs"
+          data-testid={`compare-matrix-mobile-same-${product.id}`}
+          data-state={meta.isSame ? "match" : "none"}
+        >
+          <dt className="font-medium text-muted">{t("matrixSameLabel")}</dt>
+          <dd>
+            {meta.isSame ? (
+              <span className="inline-flex items-center gap-1 rounded-pill bg-cesta-green px-2 py-0.5 text-[10px] font-semibold text-white">
+                <CheckCircle2 className="h-3 w-3" aria-hidden />
+                {t("matrixSameValue", { count: meta.sameCount })}
+              </span>
+            ) : (
+              <span className="text-muted">—</span>
+            )}
+          </dd>
+        </div>
+        <div
+          className="flex items-center justify-between px-3 py-2 text-xs"
+          data-testid={`compare-matrix-mobile-equivalent-${product.id}`}
+          data-state={meta.isEquivalent ? "match" : "none"}
+        >
+          <dt className="font-medium text-muted">
+            {t("matrixEquivalentLabel")}
+          </dt>
+          <dd>
+            {meta.isEquivalent ? (
+              <span className="inline-flex items-center gap-1 rounded-pill bg-amber px-2 py-0.5 text-[10px] font-semibold text-white">
+                <Shuffle className="h-3 w-3" aria-hidden />
+                {t("matrixEquivalentValue", { count: meta.equivalentCount })}
+              </span>
+            ) : (
+              <span className="text-muted">—</span>
+            )}
+          </dd>
+        </div>
+      </dl>
       <ul className="divide-y divide-neutral-100 border-t border-neutral-100">
         {columns.map((col) => {
           const price = product.prices.find(

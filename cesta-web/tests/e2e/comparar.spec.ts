@@ -236,6 +236,57 @@ test.describe("Comparar flows (route interception)", () => {
     await expect(cellP1Dia).not.toHaveAttribute("data-cheapest", "true");
   });
 
+  test("(f) S245e — colunas 'Mismo' + 'Equivalente' paralelas renderizam badges", async ({
+    page,
+  }) => {
+    const sameProduct = product("prod-same", "Leche Entera 1L", [
+      price("mercadona", "Mercadona", 1.1),
+      price("dia", "DIA", 1.25),
+    ]);
+    sameProduct.isSameProduct = true;
+    sameProduct.canonicalGroupSize = 3;
+
+    const equivalentProduct = product("prod-equiv", "Yogur Griego 1kg", [
+      price("mercadona", "Mercadona", 2.5),
+      price("dia", "DIA", 2.3),
+    ]);
+    equivalentProduct.equivalentGroupId = "grp_yogur";
+    equivalentProduct.equivalentCount = 4;
+
+    await mockCompare(page, [sameProduct, equivalentProduct]);
+    await page.goto("/comparar?products=prod-same,prod-equiv");
+    await page.getByRole("radio", { name: /^tabla$/i }).click();
+
+    const matrix = page.getByTestId("compare-matrix");
+    await expect(matrix).toBeVisible({ timeout: 15_000 });
+
+    // Headers paralelos no desktop (visível em viewport padrão playwright).
+    await expect(
+      page.getByTestId("compare-matrix-header-same").first(),
+    ).toBeAttached();
+    await expect(
+      page.getByTestId("compare-matrix-header-equivalent").first(),
+    ).toBeAttached();
+
+    // prod-same → badge verde na coluna "Mismo"; "Equivalente" fica em '—'.
+    const sameCell = page.getByTestId("compare-matrix-same-prod-same").first();
+    await expect(sameCell).toHaveAttribute("data-state", "match");
+    const equivCellOfSame = page
+      .getByTestId("compare-matrix-equivalent-prod-same")
+      .first();
+    await expect(equivCellOfSame).toHaveAttribute("data-state", "none");
+
+    // prod-equiv → badge amarelo na coluna "Equivalente"; "Mismo" fica em '—'.
+    const equivCell = page
+      .getByTestId("compare-matrix-equivalent-prod-equiv")
+      .first();
+    await expect(equivCell).toHaveAttribute("data-state", "match");
+    const sameCellOfEquiv = page
+      .getByTestId("compare-matrix-same-prod-equiv")
+      .first();
+    await expect(sameCellOfEquiv).toHaveAttribute("data-state", "none");
+  });
+
   test("(e) /comparar?products=X (single id) → empty state, no infinite spinner (S215)", async ({
     page,
   }) => {
