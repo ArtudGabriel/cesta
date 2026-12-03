@@ -856,5 +856,194 @@ test('café descafeinado vs regular → variants distintos', () => {
   assert.notEqual(regular, descaf);
 });
 
+console.log('\nS260b (ADR 0065) · classifyQuesoLonchas piloto novo');
+test('queso lonchas edam → queso_lonchas', () => {
+  assert.equal(
+    classifyTypeKey('Queso edam lonchas Hacendado 200g', 'Hacendado'),
+    'queso_lonchas',
+  );
+});
+test('queso loncheado tipo sandwich → queso_lonchas', () => {
+  assert.equal(
+    classifyTypeKey('Queso loncheado tipo sandwich El Caserío 250g', 'El Caserío'),
+    'queso_lonchas',
+  );
+});
+test('queso rallado FORA', () => {
+  assert.equal(
+    classifyTypeKey('Queso rallado mozzarella Hacendado 150g', 'Hacendado'),
+    null,
+  );
+});
+test('queso crema FORA', () => {
+  assert.equal(
+    classifyTypeKey('Queso crema untar Philadelphia 200g', 'Philadelphia'),
+    null,
+  );
+});
+test('queso cuña / parmesano em cunha FORA', () => {
+  assert.equal(
+    classifyTypeKey('Queso parmesano cuña Reggiano 200g', null),
+    null,
+  );
+});
+test('queso fresco de Burgos FORA', () => {
+  assert.equal(
+    classifyTypeKey('Queso fresco de Burgos Hacendado 400g', 'Hacendado'),
+    null,
+  );
+});
+
+console.log('\nS260b (ADR 0065) · classifyPollo piloto novo');
+test('pollo pechuga filete → pollo_pechuga', () => {
+  assert.equal(
+    classifyTypeKey('Pollo pechuga filete bandeja 500g', null),
+    'pollo_pechuga',
+  );
+});
+test('pollo muslos → pollo_muslos', () => {
+  assert.equal(
+    classifyTypeKey('Pollo muslos bandeja 600g', null),
+    'pollo_muslos',
+  );
+});
+test('pollo entero canal → pollo_entero', () => {
+  assert.equal(
+    classifyTypeKey('Pollo entero canal fresco 1.5kg', null),
+    'pollo_entero',
+  );
+});
+test('pollo alitas → pollo_alitas', () => {
+  assert.equal(
+    classifyTypeKey('Pollo alitas bandeja 500g', null),
+    'pollo_alitas',
+  );
+});
+test('pollo asado FORA (deli)', () => {
+  assert.equal(classifyTypeKey('Pollo asado Hacendado', 'Hacendado'), null);
+});
+test('pollo empanado nugget FORA (ready-to-cook)', () => {
+  assert.equal(
+    classifyTypeKey('Pollo empanado nuggets bandeja 400g', null),
+    null,
+  );
+});
+test('pollo relleno FORA', () => {
+  assert.equal(
+    classifyTypeKey('Pollo relleno de jamón bandeja 500g', null),
+    null,
+  );
+});
+
+console.log('\nS260b (ADR 0065) · classifyPapelHigienico piloto novo');
+test('papel higiénico 12 rollos → papel_higienico', () => {
+  assert.equal(
+    classifyTypeKey('Papel higiénico 3 capas Hacendado 12 rollos', 'Hacendado'),
+    'papel_higienico',
+  );
+});
+test('papel higiénico 4 capas → papel_higienico', () => {
+  assert.equal(
+    classifyTypeKey('Papel higiénico suave 4 capas Milbona 8 rollos', 'Milbona'),
+    'papel_higienico',
+  );
+});
+test('papel cocina FORA', () => {
+  assert.equal(
+    classifyTypeKey('Papel cocina súper absorbente Scottex 6 rollos', 'Scottex'),
+    null,
+  );
+});
+test('servilletas FORA', () => {
+  assert.equal(
+    classifyTypeKey('Papel servilletas blancas Hacendado 100 uds', 'Hacendado'),
+    null,
+  );
+});
+test('pañuelos FORA', () => {
+  assert.equal(
+    classifyTypeKey('Papel pañuelos bolsillo Kleenex 10 paquetes', 'Kleenex'),
+    null,
+  );
+});
+
+console.log('\nS260b (ADR 0065) · classifyVerdurasCongeladas piloto novo');
+test('guisantes congelados → verdura_guisantes', () => {
+  assert.equal(
+    classifyTypeKey('Guisantes congelados finos Hacendado 1 kg', 'Hacendado'),
+    'verdura_guisantes',
+  );
+});
+test('judías verdes congeladas → verdura_judias', () => {
+  assert.equal(
+    classifyTypeKey('Judías verdes redondas congeladas Milbona 750 g', 'Milbona'),
+    'verdura_judias',
+  );
+});
+test('menestra congelada → verdura_menestra', () => {
+  assert.equal(
+    classifyTypeKey('Menestra de verduras congelada Dia 1 kg', 'Dia'),
+    'verdura_menestra',
+  );
+});
+test('verdura fresca (sem congelada) FORA', () => {
+  assert.equal(
+    classifyTypeKey('Guisantes frescos pelados 500 g', null),
+    null,
+  );
+});
+test('brócoli congelado → verdura_brocoli', () => {
+  assert.equal(
+    classifyTypeKey('Brócoli congelado floretes Hacendado 600 g', 'Hacendado'),
+    'verdura_brocoli',
+  );
+});
+
+console.log('\nS260b (ADR 0065) · classifyDetergente piloto novo');
+test('detergente ropa líquido → detergente_ropa', () => {
+  assert.equal(
+    classifyTypeKey('Detergente ropa líquido Ariel 50 lavados', 'Ariel'),
+    'detergente_ropa',
+  );
+});
+test('detergente lavavajillas → detergente_lavavajillas', () => {
+  assert.equal(
+    classifyTypeKey('Detergente lavavajillas Fairy 90 cápsulas', 'Fairy'),
+    'detergente_lavavajillas',
+  );
+});
+test('detergente suelos → detergente_suelos', () => {
+  assert.equal(
+    classifyTypeKey('Detergente suelos Fregasuelos 1.5 L', null),
+    'detergente_suelos',
+  );
+});
+test('detergente lavadora cápsulas → detergente_ropa', () => {
+  assert.equal(
+    classifyTypeKey('Detergente lavadora cápsulas Ariel 40 uds', 'Ariel'),
+    'detergente_ropa',
+  );
+});
+test('detergente sem contexto ambíguo → FORA', () => {
+  assert.equal(classifyTypeKey('Detergente Hacendado 2 L', 'Hacendado'), null);
+});
+
+console.log('\nS260b (ADR 0065) · variantCanon novos');
+test('papel higiénico 3 capas vs 4 capas → variants distintos', () => {
+  const c3 = variantCanon('Papel higiénico suave 3 capas Hacendado 12 rollos', 'papel_higienico', 12, 'UNIT');
+  const c4 = variantCanon('Papel higiénico suave 4 capas Hacendado 12 rollos', 'papel_higienico', 12, 'UNIT');
+  assert.notEqual(c3, c4);
+});
+test('pollo corral vs regular → variants distintos', () => {
+  const regular = variantCanon('Pollo pechuga filete', 'pollo_pechuga', 500, 'GRAM');
+  const corral = variantCanon('Pollo corral pechuga filete', 'pollo_pechuga', 500, 'GRAM');
+  assert.notEqual(regular, corral);
+});
+test('detergente líquido vs cápsulas → variants distintos', () => {
+  const liq = variantCanon('Detergente ropa líquido Ariel', 'detergente_ropa', 3, 'LITER');
+  const cap = variantCanon('Detergente ropa cápsulas Ariel', 'detergente_ropa', 40, 'UNIT');
+  assert.notEqual(liq, cap);
+});
+
 console.log(`\n${pass} pass · ${fail} fail`);
 process.exit(fail > 0 ? 1 : 0);
