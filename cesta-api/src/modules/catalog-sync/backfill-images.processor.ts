@@ -3,7 +3,7 @@ import { Logger, OnModuleInit } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Job, Queue } from 'bullmq';
 import { isBackfillImagesEnabled } from '../../common/config/is-backfill-enabled';
-import { withBandwidthOptions } from '../../common/bullmq/worker-options';
+import { withCronOnlyOptions } from '../../common/bullmq/worker-options';
 import { BackfillImagesService } from './backfill-images.service';
 
 // Sprint 133: processor BullMQ para pipeline Blob-only.
@@ -20,7 +20,7 @@ export type BackfillImagesJob =
 const DEFAULT_SCAN_LIMIT = 50;
 const SCAN_CRON = '0 */2 * * *'; // a cada 2h (Europe/Madrid)
 
-@Processor(BACKFILL_IMAGES_QUEUE, withBandwidthOptions({ concurrency: 1 }))
+@Processor(BACKFILL_IMAGES_QUEUE, withCronOnlyOptions({ concurrency: 1 }))
 export class BackfillImagesProcessor
   extends WorkerHost
   implements OnModuleInit

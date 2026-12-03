@@ -60,7 +60,7 @@ SLA conta em dias úteis. Para dependências com vulnerabilidade upstream, o SLA
 - **Vercel** (hosting `cesta-web`) — reportar em https://vercel.com/security
 - **Render** (hosting `cesta-api`) — reportar em https://render.com/security
 - **Neon** (Postgres) — reportar em https://neon.tech/security
-- **Upstash** (Redis + QStash) — reportar em https://upstash.com/trust
+- **Render Key Value** (Redis BullMQ · S257 ADR 0059) — reportar via Render security contato acima.
 - **Sentry** (observability) — reportar em https://sentry.io/security/
 - **Resend** (email) — reportar em https://resend.com/security
 

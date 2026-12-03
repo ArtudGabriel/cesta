@@ -465,17 +465,20 @@ Sprint 23 preparou tudo — `render.yaml` blueprint + health check + graceful sh
 2. Copiar connection string (formato `postgresql://user:pass@ep-xxx.neon.tech/dbname?sslmode=require`)
 3. Guardar — vai em `DATABASE_URL` do Render
 
-### 2. Upstash — Redis
+### 2. Render Key Value — Redis (S257 ADR 0059)
 
-1. https://upstash.com → criar Redis database free
-2. Copiar `TLS connection URL` (formato `rediss://default:token@endpoint.upstash.io:6380`)
-3. Guardar — vai em `REDIS_URL` do Render
+1. Render dashboard → New → Key Value → plan FREE (Oregon · 25MB · rede interna)
+2. Copiar `Internal Connection URL` (formato `redis://red-<id>:6379`, sem TLS, só reachable do mesmo cluster)
+3. Guardar — vai em `REDIS_URL` do Render API
+
+Upstash foi retirado em S257 (2026-12-03) por fatura pendente. Render KV FREE
+cobre MVP (~1.75MB BullMQ out of 25MB · zero cobrança por comando).
 
 ### 3. Render — API
 
 1. https://render.com → New → Blueprint → conectar GitHub repo `ArtudGabriel/cesta`
 2. Render detecta `cesta-api/render.yaml` automaticamente
-3. Preencher vars **sync: false**: `DATABASE_URL` (Neon), `REDIS_URL` (Upstash), `CORS_ORIGIN` (URL Vercel após step 4)
+3. Preencher vars **sync: false**: `DATABASE_URL` (Neon), `REDIS_URL` (Render KV Internal URL), `CORS_ORIGIN` (URL Vercel após step 4)
 4. Vars **generateValue: true** (`JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`) o Render preenche
 5. Opcional: `VERCEL_TEAM_SLUG` se o time Vercel for diferente do default `gabriels-projects-f5aa3b24` (Sprint 87 — regex dinâmica)
 6. Deploy. Primeira build leva ~5min (npm ci + prisma migrate deploy + nest build)
