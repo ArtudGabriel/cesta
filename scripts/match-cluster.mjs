@@ -18,14 +18,23 @@
  *      id ASC).
  *   7. Apply idempotente UPDATE canonicalProductId.
  *
- * Boss guards (herdadas G2+G3+S231+S234): migration aditiva (nenhuma neste
- * script), LIGA não apaga (UPDATE apenas), PITR reminder, dry-run default,
- * amostra 30 QA, strict marca+size, G0 archive separado no PR.
+ * Sprint 259 (ADR 0061) — matching marca nacional 6 supers:
+ *   - Fase [0/6] baseline por super (produtos ativos · % com canonical ·
+ *     % multi-mercado via canonical+equivalent) impressa ANTES do pipeline.
+ *   - Output nomes COMPLETOS (sem truncar) — Boss kickoff pede nomes
+ *     inteiros no laudo.
+ *   - Section dedicada "Clusters N>2" (atenção extra pra Boss review).
+ *   - Métrica final: links novos projetados + % multi-mercado pós-apply.
+ *
+ * Boss guards (herdadas G2+G3+S231+S234+S259): migration aditiva (nenhuma
+ * neste script), LIGA não apaga (UPDATE apenas), PITR reminder, dry-run
+ * default, amostra 30 QA, strict marca+size, G0 archive separado no PR.
  *
  * Uso:
  *   node scripts/match-cluster.mjs                       # dry-run
  *   node scripts/match-cluster.mjs --apply               # grava
  *   node scripts/match-cluster.mjs --low-sim=0.4 --token-min=0.6
+ *   node scripts/match-cluster.mjs --sample=60           # ampliar amostra
  */
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -71,6 +80,7 @@ function parseArgs() {
     lowSim: getFlag('low-sim', 0.4),
     tokenMin: getFlag('token-min', 0.6),
     limit: Math.round(getFlag('limit', 500)),
+    sample: Math.round(getFlag('sample', 30)),
   };
 }
 
@@ -217,18 +227,69 @@ function electCanonical(members) {
 // Main
 // ────────────────────────────────────────────────────────────
 
+async function printBaselineBySuper(prisma, hasSoftDelete) {
+  // Sprint 259 — baseline por super: # produtos ativos · # com canonical ·
+  // # com equivalentGroup · % multi-mercado projetado (canonical+equivalent).
+  const softDeleteFilter = hasSoftDelete ? 'AND pp.deleted_at IS NULL' : '';
+  const rows = await prisma.$queryRawUnsafe(`
+    WITH super_product AS (
+      SELECT DISTINCT s.id AS super_id, s.slug, s.name, p.id AS product_id,
+             p.canonical_product_id, p.equivalent_group_id
+      FROM products p
+      JOIN product_prices pp ON pp.product_id = p.id ${softDeleteFilter}
+      JOIN supermarkets s ON s.id = pp.supermarket_id
+      WHERE p.deleted_at IS NULL
+    )
+    SELECT slug, name,
+           COUNT(*)::int AS products_active,
+           COUNT(canonical_product_id)::int AS with_canonical,
+           COUNT(equivalent_group_id)::int AS with_equivalent,
+           COUNT(*) FILTER (
+             WHERE canonical_product_id IS NOT NULL
+                OR equivalent_group_id IS NOT NULL
+           )::int AS multi_mercado
+    FROM super_product
+    GROUP BY slug, name
+    ORDER BY products_active DESC
+  `);
+  console.log('\nBaseline por super (pre-match):');
+  console.log('-'.repeat(72));
+  console.log(
+    `  ${'slug'.padEnd(12)} ${'total'.padStart(7)} ${'canon'.padStart(7)} ${'equiv'.padStart(7)} ${'multi'.padStart(7)}  %multi`,
+  );
+  let totalActive = 0;
+  let totalMulti = 0;
+  for (const r of rows) {
+    totalActive += r.products_active;
+    totalMulti += r.multi_mercado;
+    const pct =
+      r.products_active > 0
+        ? ((r.multi_mercado / r.products_active) * 100).toFixed(1)
+        : '0.0';
+    console.log(
+      `  ${r.slug.padEnd(12)} ${String(r.products_active).padStart(7)} ${String(r.with_canonical).padStart(7)} ${String(r.with_equivalent).padStart(7)} ${String(r.multi_mercado).padStart(7)}  ${pct}%`,
+    );
+  }
+  const totalPct =
+    totalActive > 0 ? ((totalMulti / totalActive) * 100).toFixed(1) : '0.0';
+  console.log(
+    `  ${'TOTAL'.padEnd(12)} ${String(totalActive).padStart(7)} ${'-'.padStart(7)} ${'-'.padStart(7)} ${String(totalMulti).padStart(7)}  ${totalPct}%`,
+  );
+  return { totalActive, totalMulti };
+}
+
 async function main() {
-  const { apply, lowSim, tokenMin, limit } = parseArgs();
+  const { apply, lowSim, tokenMin, limit, sample } = parseArgs();
   process.env.DATABASE_URL = loadDatabaseUrl();
   const prisma = new PrismaClient();
 
   try {
     console.log('='.repeat(72));
-    console.log('Sprint 232 G3 cluster · S234 recall fix — match-cluster');
+    console.log('Sprint 232 G3 cluster · S234 recall fix · S259 6 supers — match-cluster');
     console.log('='.repeat(72));
     console.log(`Mode: ${apply ? 'APPLY' : 'DRY-RUN'}`);
     console.log(`Thresholds: low_sim=${lowSim} token_min=${tokenMin}`);
-    console.log(`Limit base produtos: ${limit}`);
+    console.log(`Limit base produtos: ${limit}  ·  Sample clusters: ${sample}`);
     if (apply) {
       const nowUtc = new Date().toISOString();
       console.log('\n⚠️  Boss guard: snapshot Neon ANTES de continuar.');
@@ -238,9 +299,11 @@ async function main() {
     }
 
     const hasSoftDelete = await hasProductPriceDeletedAt(prisma);
-    console.log(`\n[0/5] Schema probe: ProductPrice.deleted_at ${hasSoftDelete ? '✓ presente' : '✗ ausente (pre-migration)'}`);
+    console.log(`\n[0/6] Schema probe: ProductPrice.deleted_at ${hasSoftDelete ? '✓ presente' : '✗ ausente (pre-migration)'}`);
 
-    console.log('\n[1/5] SQL fetch pares cross-mercado (DISJOINT supers · sim >= lowSim)...');
+    const baseline = await printBaselineBySuper(prisma, hasSoftDelete);
+
+    console.log('\n[1/6] SQL fetch pares cross-mercado (DISJOINT supers · sim >= lowSim)...');
     const rawPairs = await findCrossMarketPairs(prisma, { lowSim, limit, hasSoftDelete });
     console.log(`SQL pairs: ${rawPairs.length}`);
 
@@ -250,7 +313,7 @@ async function main() {
     // `toLowerCase()` deixava passar diferenças de hifen/espaço entre
     // adapters ("COCA COLA" LIDL vs "Coca-Cola" DIA). `normalizeBrandForMatch`
     // colapsa separadores + remove diacríticos antes do compare.
-    console.log('[2/5] JS brand filter (dicionário extractBrand pra NULLs · normalize separador)...');
+    console.log('[2/6] JS brand filter (dicionário extractBrand pra NULLs · normalize separador)...');
     const brandPairs = [];
     for (const p of rawPairs) {
       const ba = p.a_brand ?? extractBrand(p.a_name);
@@ -382,21 +445,55 @@ async function main() {
       }
     }
 
-    // Sample QA
-    const SAMPLE = parseInt(process.env.SAMPLE_CLUSTERS ?? '30', 10);
+    // Sample QA — Sprint 259: nomes COMPLETOS (sem slice).
+    const SAMPLE = parseInt(process.env.SAMPLE_CLUSTERS ?? String(sample), 10);
     console.log(`\nSample clusters (${Math.min(SAMPLE, clusters.length)}/${clusters.length}):`);
     console.log('-'.repeat(72));
     for (const c of clusters.slice(0, SAMPLE)) {
       const sz = effectiveSize(c.canonical.name, c.canonical.packageSize, c.canonical.packageUnit);
       const szStr = sz ? `${sz.value}${sz.unit}${sz.pack > 1 ? `×${sz.pack}` : ''}` : '∅';
       console.log(
-        `  cluster=${c.size} canonical[ean=${c.canonical.ean ?? '∅'}]: "${c.canonical.name.slice(0, 48)}" [${c.canonical.brand ?? '∅'}|${szStr}]`,
+        `  cluster=${c.size} canonical[ean=${c.canonical.ean ?? '∅'}]: "${c.canonical.name}" [${c.canonical.brand ?? '∅'}|${szStr}]`,
       );
       for (const d of c.duplicates) {
         const dsz = effectiveSize(d.name, d.packageSize, d.packageUnit);
         const dszStr = dsz ? `${dsz.value}${dsz.unit}${dsz.pack > 1 ? `×${dsz.pack}` : ''}` : '∅';
-        console.log(`     → "${d.name.slice(0, 48)}" [${d.brand ?? '∅'}|${dszStr}]`);
+        console.log(`     → "${d.name}" [${d.brand ?? '∅'}|${dszStr}]`);
       }
+    }
+
+    // Sprint 259 — section dedicada "Clusters N>2" (atenção extra pra Boss).
+    const bigClusters = clusters.filter((c) => c.size > 2);
+    if (bigClusters.length > 0) {
+      console.log(`\n⚠️  Clusters N>2 (revisar manualmente · ${bigClusters.length}):`);
+      console.log('-'.repeat(72));
+      for (const c of bigClusters) {
+        const sz = effectiveSize(c.canonical.name, c.canonical.packageSize, c.canonical.packageUnit);
+        const szStr = sz ? `${sz.value}${sz.unit}${sz.pack > 1 ? `×${sz.pack}` : ''}` : '∅';
+        console.log(
+          `  cluster=${c.size} canonical[ean=${c.canonical.ean ?? '∅'}]: "${c.canonical.name}" [${c.canonical.brand ?? '∅'}|${szStr}]`,
+        );
+        for (const d of c.duplicates) {
+          const dsz = effectiveSize(d.name, d.packageSize, d.packageUnit);
+          const dszStr = dsz ? `${dsz.value}${dsz.unit}${dsz.pack > 1 ? `×${dsz.pack}` : ''}` : '∅';
+          console.log(`     → "${d.name}" [${d.brand ?? '∅'}|${dszStr}]`);
+        }
+      }
+    }
+
+    // Sprint 259 — métrica final: links novos projetados + % multi-mercado
+    // pós-apply hipotético.
+    console.log('\nMétrica S259 (projeção dry-run):');
+    console.log('-'.repeat(72));
+    console.log(`  Links novos projetados: ${totalDuplicates}`);
+    if (baseline.totalActive > 0) {
+      const projectedMulti = baseline.totalMulti + totalDuplicates;
+      const projectedPct = (projectedMulti / baseline.totalActive) * 100;
+      const basePct = (baseline.totalMulti / baseline.totalActive) * 100;
+      const delta = projectedPct - basePct;
+      console.log(
+        `  % multi-mercado: ${basePct.toFixed(1)}% → ${projectedPct.toFixed(1)}% (+${delta.toFixed(1)} pts)`,
+      );
     }
 
     if (!apply) {
