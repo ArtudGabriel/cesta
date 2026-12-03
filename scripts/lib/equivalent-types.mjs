@@ -441,8 +441,10 @@ function classifyDetergente(norm) {
 // garbanzo/arroz/almendra/reposteria/fuerza/sin_gluten. OUT: harina
 // preparada/mezcla para rebozar (produtos compostos · não puros).
 const HARINA_HEAD = /^harina\b/;
+// Sprint 264c (Boss fix 3): "Fritos/frituras" singular ou especial.
+// Froiz tem "Harina Fritos" sem "especial" — aceita bare OR com especial.
 const HARINA_VARIANT_REQUIRED =
-  /\b(trigo|integral|ma[ií]z|repost(er)?[ií]a|fuerza|sin\s+gluten|almendra|avena|centeno|espelta|garbanzo|arroz|semolosa|especial\s+(frituras?|fritos?))\b/;
+  /\b(trigo|integral|ma[ií]z|repost(er)?[ií]a|fuerza|sin\s+gluten|almendra|avena|centeno|espelta|garbanzo|arroz|semolosa|frituras?|fritos?)\b/;
 const HARINA_OUT =
   /\b(preparad[oa]|mezcla\s+para|rebozar|tempura|bebida|lacteada|infantil|crujient[eo]|frita|frito|panificable|mix)\b/;
 
@@ -453,15 +455,20 @@ function classifyHarina(norm) {
   return 'harina';
 }
 
-// Salchichas — cozidas/frankfurt/viena/bratwurst/pavo/pollo/cerdo.
-// OUT: salchicha en salsa/guisada/pate/crema (não comparável unit-price).
+// Salchichas — Sprint 264c (Boss fix 2): variante OBRIGATÓRIA
+// (bockwurst/frankfurt/viena/bratwurst/vacuno/pavo/pollo/cerdo/ternera).
+// Excluir "al peso" (deli granel não comparable unit-price), BIKAIN
+// vacuno×bockwurst DIA mistura sem variant.
 const SALCHICHA_HEAD = /^salchichas?\b/;
+const SALCHICHA_VARIANT_REQUIRED =
+  /\b(frankfurt|viena|bratwurst|bockwurst|vacuno|pavo|pollo|cerdo|ternera|queso|cocid[oa]s?|vegan[oa]|vegetal|veggie)\b/;
 const SALCHICHA_OUT =
-  /\b(en\s+salsa|guisad[oa]s?|guiso|pat[eé]|crema|infantil|al\s+ajillo)\b/;
+  /\b(en\s+salsa|guisad[oa]s?|guiso|pat[eé]|crema|infantil|al\s+ajillo|al\s+peso|granel|loncheado)\b/;
 
 function classifySalchicha(norm) {
   if (!SALCHICHA_HEAD.test(norm)) return null;
   if (SALCHICHA_OUT.test(norm)) return null;
+  if (!SALCHICHA_VARIANT_REQUIRED.test(norm)) return null;
   return 'salchichas';
 }
 
@@ -499,8 +506,10 @@ function classifyGalleta(norm) {
 // precisão > recall em cerveza).
 const CERVEZA_HEAD = /^cerveza\b/;
 // Nota: lightNormalize strip `.`,`,` → "0,0%" vira "0 0" · match com e sem.
+// Sprint 264c (Boss fix 4): expand OUT rosé/maestra/excepcional (edições
+// especiais escapavam cerveza_rubia default).
 const CERVEZA_OUT =
-  /\b(sabor|aromatizad[oa]|michelada|con\s+lim[oó]n|kit|regalo|vaso|copa|accesorio|caja\s+regalo|artesan[oa]|sin\s+(alcohol|filtrar|gluten)|alcohol|0\s*0|0%|00%|tostada|trigo|negra|ipa|especial|reserva|radler|premium|roja|roja\s+amer|desperados|8\s*\.?\s*6|corona|voll\s+damm|cruzcampo|doble\s+malta|extra\s+1906|5\s+estrellas|shandy)\b/;
+  /\b(sabor|aromatizad[oa]|michelada|con\s+lim[oó]n|kit|regalo|vaso|copa|accesorio|caja\s+regalo|artesan[oa]|sin\s+(alcohol|filtrar|gluten)|alcohol|0\s*0|0%|00%|tostada|trigo|negra|ipa|especial|reserva|radler|premium|roja|roja\s+amer|desperados|8\s*\.?\s*6|corona|voll\s+damm|cruzcampo|doble\s+malta|extra\s+1906|5\s+estrellas|shandy|ros[eé]|maestra|excepcional|edici[oó]n|limitada)\b/;
 
 function classifyCerveza(norm) {
   if (!CERVEZA_HEAD.test(norm)) return null;
@@ -946,8 +955,9 @@ const HARINA_VARIANT_PATTERNS = {
   harina_garbanzo: /\bgarbanzo\b/i,
   harina_arroz: /\barroz\b/i,
   harina_semolosa: /\bsemolosa\b/i,
-  // S264b (Boss fix 7): "especial frituras/fritos" vira variante própria.
-  harina_frituras: /\bespecial\s+(frituras?|fritos?)\b/i,
+  // S264b+S264c (Boss fix 7+3): "frituras/fritos" bare ou "especial X"
+  // vira variante própria. Froiz usa "Harina Fritos" sem "especial".
+  harina_frituras: /\b(especial\s+)?(frituras?|fritos?)\b/i,
 };
 
 // Sprint 264 (ADR 0074) — salchichas variants: tipo + carne.
