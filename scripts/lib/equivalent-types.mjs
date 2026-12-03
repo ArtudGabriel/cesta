@@ -430,6 +430,112 @@ function classifyDetergente(norm) {
 }
 
 // ────────────────────────────────────────────────────────────
+// Sprint 264 (ADR 0074) — expand piloto equivalente +6 cats pra
+// bater meta Boss ≥5% multi-mercado (2.8% → ≥5%).
+// Cats: harina / salchichas / yogur_bebible / galletas / cerveza /
+// vino_tinto. Head-noun strict + variant obrigatória (onde cat é
+// fragmentada, como galletas) + guards OUT pro ruído observado.
+// ────────────────────────────────────────────────────────────
+
+// Harina — Boss variantes: trigo/integral/maiz/espelta/avena/centeno/
+// garbanzo/arroz/almendra/reposteria/fuerza/sin_gluten. OUT: harina
+// preparada/mezcla para rebozar (produtos compostos · não puros).
+const HARINA_HEAD = /^harina\b/;
+const HARINA_VARIANT_REQUIRED =
+  /\b(trigo|integral|ma[ií]z|repost(er)?[ií]a|fuerza|sin\s+gluten|almendra|avena|centeno|espelta|garbanzo|arroz|semolosa)\b/;
+const HARINA_OUT =
+  /\b(preparad[oa]|mezcla\s+para|rebozar|tempura|bebida|lacteada|infantil|crujient[eo]|frita|frito|panificable|mix)\b/;
+
+function classifyHarina(norm) {
+  if (!HARINA_HEAD.test(norm)) return null;
+  if (HARINA_OUT.test(norm)) return null;
+  if (!HARINA_VARIANT_REQUIRED.test(norm)) return null;
+  return 'harina';
+}
+
+// Salchichas — cozidas/frankfurt/viena/bratwurst/pavo/pollo/cerdo.
+// OUT: salchicha en salsa/guisada/pate/crema (não comparável unit-price).
+const SALCHICHA_HEAD = /^salchichas?\b/;
+const SALCHICHA_OUT =
+  /\b(en\s+salsa|guisad[oa]s?|guiso|pat[eé]|crema|infantil|al\s+ajillo)\b/;
+
+function classifySalchicha(norm) {
+  if (!SALCHICHA_HEAD.test(norm)) return null;
+  if (SALCHICHA_OUT.test(norm)) return null;
+  return 'salchichas';
+}
+
+// Yogur bebible — deve rodar ANTES de classifyYogurNatural (classifyYogurNatural
+// aceita sabores no YOGUR_OUT); aqui `liquido|bebible|bebida` liberam sabor.
+const YOGUR_BEBIBLE_HEAD = /^yogur(t)?\b/;
+const YOGUR_BEBIBLE_REQUIRED = /\b(l[ií]quid[oa]|bebible|bebida)\b/;
+
+function classifyYogurBebible(norm) {
+  if (!YOGUR_BEBIBLE_HEAD.test(norm)) return null;
+  if (!YOGUR_BEBIBLE_REQUIRED.test(norm)) return null;
+  return 'yogur_bebible';
+}
+
+// Galletas — massively fragmented (438 prod). Variante OBRIGATÓRIA
+// (maria/digestive/choco/avena/integral/sin_gluten/relleno/salado/
+// mantequilla/caramelizadas/canela/principe/oreo/tostadas/tosta_rica).
+// OUT: tartaleta/cheesecake/cono/cucurucho/pastel · produtos derivados.
+const GALLETA_HEAD = /^galletas?\b/;
+const GALLETA_VARIANT_REQUIRED =
+  /\b(mar[ií]a|digestive|chocolate|avena|integral|sin\s+gluten|rellenas?|saladas?|mantequilla|caramelizadas?|canela|principe|pr[ií]ncipe|oreo|tostadas?|tosta\s+rica|belgas?|mini|infantil|cl[aá]sicas?)\b/;
+const GALLETA_OUT =
+  /\b(cheesecake|tarta|pastel|cono|cucurucho|cucharita|bomba|pan\s+de\s+galleta|cheese\s*cake)\b/;
+
+function classifyGalleta(norm) {
+  if (!GALLETA_HEAD.test(norm)) return null;
+  if (GALLETA_OUT.test(norm)) return null;
+  if (!GALLETA_VARIANT_REQUIRED.test(norm)) return null;
+  return 'galletas';
+}
+
+// Cerveza — rubia default. Variants separados (sin-alcohol, sin-gluten,
+// tostada, negra, trigo, lager, especial). OUT: sabor/aromatizada
+// (desperados sabores), kit/regalo/vaso/copa (pack-promocional).
+const CERVEZA_HEAD = /^cerveza\b/;
+const CERVEZA_OUT =
+  /\b(sabor|aromatizad[oa]|michelada|con\s+lim[oó]n|kit|regalo|vaso|copa|accesorio|caja\s+regalo|artesan[oa])\b/;
+
+function classifyCerveza(norm) {
+  if (!CERVEZA_HEAD.test(norm)) return null;
+  if (CERVEZA_OUT.test(norm)) return null;
+  return 'cerveza';
+}
+
+// Vino tinto — head "vino" + REQUIRED "tinto". OUT: rosado/blanco/
+// espumoso/cava/champagne/dulce/generoso/vermouth/sin_alcohol.
+const VINO_HEAD = /^vino\b/;
+const VINO_TINTO_REQUIRED = /\btinto\b/;
+const VINO_OUT =
+  /\b(rosado|rosa|blanco|espumoso|cava|champagne|dulce|generoso|vermouth|vermut|mosto|sin\s+alcohol|aromatizad[oa]|c[oó]ctel|cocktail|sangr[ií]a|calimocho)\b/;
+
+function classifyVinoTinto(norm) {
+  if (!VINO_HEAD.test(norm)) return null;
+  if (!VINO_TINTO_REQUIRED.test(norm)) return null;
+  if (VINO_OUT.test(norm)) return null;
+  return 'vino_tinto';
+}
+
+// Zumo (juice) — 36 produtos · 3 supers (dia|eroski|mercadona). Variante
+// discrimina fruta (naranja/manzana/melocoton/pina/tomate) + "recién
+// exprimido" como axis separado (fresh squeezed ≠ UHT reconstituido).
+// OUT: néctar (categoria distinta · maior % água) · gazpacho/salmorejo
+// (não são zumo apesar forma líquida).
+const ZUMO_HEAD = /^zumo\b/;
+const ZUMO_OUT =
+  /\b(n[eé]ctar|gazpacho|salmorejo|smoothie|concentrad[oa]|vegetal\s+con|sin\s+az[uú]car\s+añadid[oa])\b/;
+
+function classifyZumo(norm) {
+  if (!ZUMO_HEAD.test(norm)) return null;
+  if (ZUMO_OUT.test(norm)) return null;
+  return 'zumo';
+}
+
+// ────────────────────────────────────────────────────────────
 // Public API
 // ────────────────────────────────────────────────────────────
 
@@ -453,6 +559,8 @@ export function classifyTypeKey(name, brand = null) {
     classifyArroz(norm) ??
     classifyPasta(norm) ??
     classifyAzucar(norm) ??
+    // Sprint 264: yogur_bebible ANTES yogur_natural (YOGUR_OUT dropa sabores).
+    classifyYogurBebible(norm) ??
     classifyYogurNatural(norm) ??
     classifyTomateFrito(norm) ??
     // Sprint 260 (ADR 0064) — expand +2 cats.
@@ -464,7 +572,14 @@ export function classifyTypeKey(name, brand = null) {
     classifyPollo(norm) ??
     classifyPapelHigienico(norm) ??
     classifyVerdurasCongeladas(norm) ??
-    classifyDetergente(norm)
+    classifyDetergente(norm) ??
+    // Sprint 264 (ADR 0074) — expand +7 cats pra meta ≥5% multi-mercado.
+    classifyHarina(norm) ??
+    classifySalchicha(norm) ??
+    classifyGalleta(norm) ??
+    classifyCerveza(norm) ??
+    classifyVinoTinto(norm) ??
+    classifyZumo(norm)
   );
 }
 
@@ -789,6 +904,125 @@ const DETERGENTE_VARIANT_PATTERNS = {
   detergente_sensible: /\b(pieles?\s+sensibles?|hipoalerg[eé]nico)\b/i,
 };
 
+// Sprint 264 (ADR 0074) — harina variants: cereal + funcionalidade.
+const HARINA_VARIANT_PATTERNS = {
+  harina_trigo: /\btrigo\b/i,
+  harina_integral: /\bintegral\b/i,
+  harina_maiz: /\bma[ií]z\b/i,
+  harina_reposteria: /\brepost(er)?[ií]a\b/i,
+  harina_fuerza: /\bfuerza\b/i,
+  harina_sin_gluten: /\bsin\s+gluten\b/i,
+  harina_almendra: /\balmendra\b/i,
+  harina_avena: /\bavena\b/i,
+  harina_centeno: /\bcenteno\b/i,
+  harina_espelta: /\bespelta\b/i,
+  harina_garbanzo: /\bgarbanzo\b/i,
+  harina_arroz: /\barroz\b/i,
+  harina_semolosa: /\bsemolosa\b/i,
+};
+
+// Sprint 264 (ADR 0074) — salchichas variants: tipo + carne.
+const SALCHICHA_VARIANT_PATTERNS = {
+  salchicha_frankfurt: /\bfrankfurt\b/i,
+  salchicha_viena: /\bviena\b/i,
+  salchicha_bratwurst: /\bbratwurst\b/i,
+  salchicha_bocata: /\bbocata\b/i,
+  salchicha_pavo: /\bpavo\b/i,
+  salchicha_pollo: /\bpollo\b/i,
+  salchicha_cerdo: /\bcerdo\b/i,
+  salchicha_ternera: /\bternera\b/i,
+  salchicha_ahumada: /\bahumad[oa]\b/i,
+  salchicha_queso: /\bqueso\b/i,
+  salchicha_cocida: /\bcocid[oa]s?\b/i,
+  salchicha_vegana: /\b(vegan[oa]|vegetal|veggie)\b/i,
+};
+
+// Sprint 264 (ADR 0074) — yogur_bebible: sabor + light axes.
+const YOGUR_BEBIBLE_VARIANT_PATTERNS = {
+  yogur_bebible_natural: /\bnatural\b/i,
+  yogur_bebible_fresa: /\bfresa\b/i,
+  yogur_bebible_mango: /\bmango\b/i,
+  yogur_bebible_pina: /\bpi[nñ]a\b/i,
+  yogur_bebible_coco: /\bcoco\b/i,
+  yogur_bebible_platano: /\bpl[aá]tano\b/i,
+  yogur_bebible_frutos: /\bfrutos\s+(silvestres|rojos|bosque)\b/i,
+  yogur_bebible_chocolate: /\bchocolate\b/i,
+  yogur_bebible_vainilla: /\bvainilla\b/i,
+  yogur_bebible_sin_azucar: /\b(sin\s+az[uú]car|0%\s+az[uú]cares?)\b/i,
+  yogur_bebible_mg_cero: /\b0%\s+mg\b/i,
+};
+
+// Sprint 264 (ADR 0074) — galletas variants: tipo discrimina bucket.
+const GALLETA_VARIANT_PATTERNS = {
+  galleta_maria: /\bmar[ií]a\b/i,
+  galleta_digestive: /\bdigestive\b/i,
+  galleta_chocolate: /\bchocolate\b/i,
+  galleta_avena: /\bavena\b/i,
+  galleta_integral: /\bintegral\b/i,
+  galleta_sin_gluten: /\bsin\s+gluten\b/i,
+  galleta_rellenas: /\brellenas?\b/i,
+  galleta_saladas: /\bsaladas?\b/i,
+  galleta_mantequilla: /\bmantequilla\b/i,
+  galleta_caramelizadas: /\bcaramelizadas?\b/i,
+  galleta_canela: /\bcanela\b/i,
+  galleta_principe: /\bpr[ií]ncipe\b/i,
+  galleta_oreo: /\boreo\b/i,
+  galleta_tostadas: /\btostadas?\b/i,
+  galleta_tosta_rica: /\btosta\s+rica\b/i,
+  galleta_belgas: /\bbelgas?\b/i,
+};
+
+// Sprint 264 (ADR 0074) — cerveza variants: alcool + estilo.
+const CERVEZA_VARIANT_PATTERNS = {
+  cerveza_sin_alcohol: /\b(sin\s+alcohol|0\s*,\s*0\s*%?|0%)\b/i,
+  cerveza_sin_gluten: /\bsin\s+gluten\b/i,
+  cerveza_tostada: /\btostada\b/i,
+  cerveza_rubia: /\brubia\b/i,
+  cerveza_negra: /\bnegra\b/i,
+  cerveza_ipa: /\bipa\b/i,
+  cerveza_trigo: /\btrigo\b/i,
+  cerveza_lager: /\blager\b/i,
+  cerveza_especial: /\bespecial\b/i,
+  cerveza_premium: /\bpremium\b/i,
+  cerveza_reserva: /\breserva\b/i,
+  cerveza_radler: /\bradler\b/i,
+};
+
+// Sprint 264 (ADR 0074) — zumo variants: fruta + exprimido vs UHT.
+const ZUMO_VARIANT_PATTERNS = {
+  zumo_naranja: /\bnaranja\b/i,
+  zumo_manzana: /\bmanzana\b/i,
+  zumo_melocoton: /\bmelocot[oó]n\b/i,
+  zumo_pina: /\bpi[nñ]a\b/i,
+  zumo_tomate: /\btomate\b/i,
+  zumo_uva: /\buva\b/i,
+  zumo_clementina: /\bclementina\b/i,
+  zumo_mango: /\bmango\b/i,
+  zumo_exprimido: /\b(reci[eé]n\s+)?exprimid[oa]\b/i,
+  zumo_eco: /\b(eco|ecol[oó]gico|bio)\b/i,
+};
+
+// Sprint 264 (ADR 0074) — vino_tinto variants: envejecimiento + cepa + DO.
+const VINO_TINTO_VARIANT_PATTERNS = {
+  vino_gran_reserva: /\bgran\s+reserva\b/i,
+  vino_reserva: /\breserva\b/i,
+  vino_crianza: /\bcrianza\b/i,
+  vino_roble: /\broble\b/i,
+  vino_joven: /\bjoven\b/i,
+  vino_tempranillo: /\btempranillo\b/i,
+  vino_syrah: /\bsyrah\b/i,
+  vino_cabernet: /\bcabernet\b/i,
+  vino_merlot: /\bmerlot\b/i,
+  vino_garnacha: /\bgarnacha\b/i,
+  vino_do_rioja: /\bdo\s+rioja\b/i,
+  vino_do_ribera: /\bdo\s+ribera\s+del\s+duero\b/i,
+  vino_do_valdepenas: /\bdo\s+valdepe[nñ]as\b/i,
+  vino_do_la_mancha: /\bdo\s+la\s+mancha\b/i,
+  vino_do_toro: /\bdo\s+toro\b/i,
+  vino_do_rueda: /\bdo\s+rueda\b/i,
+  vino_do_somontano: /\bdo\s+somontano\b/i,
+};
+
 function variantPatternsFor(typeKey) {
   if (!typeKey) return null;
   if (typeKey.startsWith('leche-')) return LECHE_VARIANT_PATTERNS;
@@ -810,6 +1044,14 @@ function variantPatternsFor(typeKey) {
   if (typeKey === 'papel_higienico') return PAPEL_VARIANT_PATTERNS;
   if (typeKey.startsWith('verdura_')) return VERDURAS_VARIANT_PATTERNS;
   if (typeKey.startsWith('detergente_')) return DETERGENTE_VARIANT_PATTERNS;
+  // Sprint 264 (ADR 0074) — expand +6 cats.
+  if (typeKey === 'harina') return HARINA_VARIANT_PATTERNS;
+  if (typeKey === 'salchichas') return SALCHICHA_VARIANT_PATTERNS;
+  if (typeKey === 'yogur_bebible') return YOGUR_BEBIBLE_VARIANT_PATTERNS;
+  if (typeKey === 'galletas') return GALLETA_VARIANT_PATTERNS;
+  if (typeKey === 'cerveza') return CERVEZA_VARIANT_PATTERNS;
+  if (typeKey === 'vino_tinto') return VINO_TINTO_VARIANT_PATTERNS;
+  if (typeKey === 'zumo') return ZUMO_VARIANT_PATTERNS;
   return null;
 }
 
