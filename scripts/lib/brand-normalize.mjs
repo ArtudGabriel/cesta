@@ -401,6 +401,11 @@ export const VARIANT_TOKENS = [
   'tableta', 'galleta', 'wafer', 'chocobom',
   'stick', 'rollon', 'roll on', 'spray', 'aerosol',
   'champu', 'mascarilla', 'acondicionador', 'gel',
+  // Sprint 259c (ADR 0063): Boss VETO S259b apply · cluster Puleva Peques 3
+  // size=6 misturou "preparado lácteo CON CEREALES crecimiento" com
+  // "preparado lácteo crecimiento" (SEM cereales). Dois produtos distintos
+  // Peques 3 — com e sem cereais são SKUs diferentes. "cereales" discrimina.
+  'cereales', 'cereal',
 ];
 
 // Pre-build regex pra cada token (word boundary · multi-word apóia · hyphen flex).
