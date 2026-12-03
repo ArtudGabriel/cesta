@@ -26,6 +26,7 @@ const sharpInstance = {
   linear: jest.fn().mockReturnThis(),
   threshold: jest.fn().mockReturnThis(),
   median: jest.fn().mockReturnThis(),
+  extract: jest.fn().mockReturnThis(),
   metadata: jest.fn(),
   toBuffer: jest.fn(),
 };
@@ -50,6 +51,9 @@ describe('OcrService (Sprint 240 #14)', () => {
     jest.clearAllMocks();
     delete process.env.OCR_PSM;
     delete process.env.OCR_AGGRESSIVE_PREPROCESS;
+    delete process.env.OCR_CROP_HEADER_PCT;
+    delete process.env.OCR_CROP_FOOTER_PCT;
+    delete process.env.OCRSPACE_IS_TABLE;
     mockRecognize.mockResolvedValue({ data: { text: 'TICKET MERCADONA' } });
     mockTerminate.mockResolvedValue(undefined);
     mockSetParameters.mockResolvedValue(undefined);
@@ -413,6 +417,123 @@ describe('OcrService (Sprint 240 #14)', () => {
       await expect(
         s.extractTextFromImageViaOcrspace('/tmp/r.jpg'),
       ).rejects.toThrow(/Rate limit exceeded/);
+    });
+
+    // ──────────────────────────────────────────────────────────────
+    // Sprint 250c (ADR 0060) — OCRSPACE_IS_TABLE opt-in
+    // ──────────────────────────────────────────────────────────────
+
+    it('S250c: default (env OFF) NÃO envia isTable no payload', async () => {
+      delete process.env.OCRSPACE_IS_TABLE;
+      process.env.OCRSPACE_API_KEY = 'k';
+      readFileMock.mockResolvedValue(Buffer.from('img'));
+      fetchMock.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ ParsedResults: [{ ParsedText: '' }] }),
+      });
+      const s = new OcrService();
+      await s.extractTextFromImageViaOcrspace('/tmp/r.jpg');
+      const [, init] = fetchMock.mock.calls[0];
+      const form = init.body as FormData;
+      const fields = [...form.entries()].map(([k]) => k);
+      expect(fields).not.toContain('isTable');
+    });
+
+    it('S250c: OCRSPACE_IS_TABLE=1 adiciona isTable=true no payload', async () => {
+      process.env.OCRSPACE_IS_TABLE = '1';
+      process.env.OCRSPACE_API_KEY = 'k';
+      readFileMock.mockResolvedValue(Buffer.from('img'));
+      fetchMock.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ ParsedResults: [{ ParsedText: '' }] }),
+      });
+      const s = new OcrService();
+      await s.extractTextFromImageViaOcrspace('/tmp/r.jpg');
+      const [, init] = fetchMock.mock.calls[0];
+      const form = init.body as FormData;
+      const entry = [...form.entries()].find(([k]) => k === 'isTable');
+      expect(entry).toBeDefined();
+      expect(entry![1]).toBe('true');
+    });
+  });
+
+  // ──────────────────────────────────────────────────────────────
+  // Sprint 250c (ADR 0060) — OCR_CROP_HEADER_PCT + OCR_CROP_FOOTER_PCT
+  // ──────────────────────────────────────────────────────────────
+
+  describe('crop opt-in (Sprint 250c ADR 0060)', () => {
+    it('default (env OFF) NÃO chama sharp.extract + timings.cropApplied=false', async () => {
+      delete process.env.OCR_CROP_HEADER_PCT;
+      delete process.env.OCR_CROP_FOOTER_PCT;
+      sharpInstance.metadata.mockResolvedValue({ width: 1800, height: 3000 });
+      const s = new OcrService();
+      const r = await s.extractTextFromImage('/tmp/a.jpg');
+      expect(sharpInstance.extract).not.toHaveBeenCalled();
+      expect(r.timings.cropApplied).toBe(false);
+      expect(r.timings.cropHeaderPct).toBe(0);
+      expect(r.timings.cropFooterPct).toBe(0);
+      await s.onModuleDestroy();
+    });
+
+    it('OCR_CROP_HEADER_PCT=10 chama sharp.extract + timings.cropApplied=true', async () => {
+      process.env.OCR_CROP_HEADER_PCT = '10';
+      sharpInstance.metadata.mockResolvedValue({ width: 1800, height: 3000 });
+      const s = new OcrService();
+      const r = await s.extractTextFromImage('/tmp/a.jpg');
+      expect(sharpInstance.extract).toHaveBeenCalledWith({
+        left: 0,
+        top: 300,
+        width: 1800,
+        height: 2700,
+      });
+      expect(r.timings.cropApplied).toBe(true);
+      expect(r.timings.cropHeaderPct).toBe(10);
+      expect(r.timings.cropFooterPct).toBe(0);
+      await s.onModuleDestroy();
+    });
+
+    it('OCR_CROP_FOOTER_PCT=15 chama sharp.extract pro bottom', async () => {
+      process.env.OCR_CROP_FOOTER_PCT = '15';
+      sharpInstance.metadata.mockResolvedValue({ width: 1800, height: 3000 });
+      const s = new OcrService();
+      const r = await s.extractTextFromImage('/tmp/a.jpg');
+      expect(sharpInstance.extract).toHaveBeenCalledWith({
+        left: 0,
+        top: 0,
+        width: 1800,
+        height: 2550,
+      });
+      expect(r.timings.cropFooterPct).toBe(15);
+      await s.onModuleDestroy();
+    });
+
+    it('header + footer somados > 50% respeitam piso (altura final = 50%)', async () => {
+      process.env.OCR_CROP_HEADER_PCT = '30';
+      process.env.OCR_CROP_FOOTER_PCT = '30';
+      sharpInstance.metadata.mockResolvedValue({ width: 1800, height: 3000 });
+      const s = new OcrService();
+      await s.extractTextFromImage('/tmp/a.jpg');
+      expect(sharpInstance.extract).toHaveBeenCalledWith({
+        left: 0,
+        top: 750,
+        width: 1800,
+        height: 1500,
+      });
+      await s.onModuleDestroy();
+    });
+
+    it('clampa negativos / inválidos pra 0', async () => {
+      process.env.OCR_CROP_HEADER_PCT = '-5';
+      process.env.OCR_CROP_FOOTER_PCT = 'abc';
+      sharpInstance.metadata.mockResolvedValue({ width: 1800, height: 3000 });
+      const s = new OcrService();
+      const r = await s.extractTextFromImage('/tmp/a.jpg');
+      expect(sharpInstance.extract).not.toHaveBeenCalled();
+      expect(r.timings.cropHeaderPct).toBe(0);
+      expect(r.timings.cropFooterPct).toBe(0);
+      await s.onModuleDestroy();
     });
   });
 });

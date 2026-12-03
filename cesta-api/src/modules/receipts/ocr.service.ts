@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import sharp from 'sharp';
 import { createWorker, PSM, type Worker as TesseractWorker } from 'tesseract.js';
+import { applyCrop, resolveCropFromEnv, type CropConfig } from './ocr-crop.util';
 
 /**
  * Sprint 240 (#14 OCR Mercadona lento):
@@ -71,6 +72,9 @@ export interface OcrResult {
     upscaled: boolean;
     aggressivePreprocess: boolean;
     psm: OcrPsm;
+    cropApplied: boolean;
+    cropHeaderPct: number;
+    cropFooterPct: number;
   };
 }
 
@@ -107,6 +111,18 @@ function resolveAggressive(): boolean {
 }
 
 /**
+ * Sprint 250c (ADR 0060): OCR.space `isTable` flag opt-in via env.
+ * Mercadona ticket longo renderiza itens em duas colunas (nome | preço);
+ * `isTable=true` ativa layout analyser tabular no OCR.space OCREngine 2
+ * — expectativa: melhora recall da linha de total posicionada depois
+ * de 22 itens. Default false pra não regredir tickets não-tabulares.
+ */
+function resolveOcrspaceIsTable(): boolean {
+  const raw = process.env.OCRSPACE_IS_TABLE?.trim();
+  return raw === '1' || raw === 'true';
+}
+
+/**
  * Sprint 243 (graceful shutdown):
  *
  * Erro propagado quando `extractTextFromImage` roda após `onModuleDestroy`
@@ -134,10 +150,14 @@ export class OcrService implements OnModuleDestroy {
   private destroyed = false;
   private readonly psm: OcrPsm;
   private readonly aggressivePreprocess: boolean;
+  private readonly cropConfig: CropConfig;
+  private readonly ocrspaceIsTable: boolean;
 
   constructor() {
     this.psm = resolvePsm();
     this.aggressivePreprocess = resolveAggressive();
+    this.cropConfig = resolveCropFromEnv();
+    this.ocrspaceIsTable = resolveOcrspaceIsTable();
   }
 
   async extractTextFromImage(imagePath: string): Promise<OcrResult> {
@@ -150,6 +170,16 @@ export class OcrService implements OnModuleDestroy {
     const meta = await base.metadata();
     let resized = false;
     let upscaled = false;
+    // Sprint 250c: crop opt-in via env — cortado ANTES do resize pra não
+    // amplificar ruído do header/footer antes de descartá-lo.
+    const cropResult = applyCrop(
+      base,
+      {
+        widthBefore: meta.width ?? 0,
+        heightBefore: meta.height ?? 0,
+      },
+      this.cropConfig,
+    );
     if (meta.width && meta.width > MAX_IMAGE_WIDTH) {
       base.resize({ width: MAX_IMAGE_WIDTH });
       resized = true;
@@ -201,6 +231,9 @@ export class OcrService implements OnModuleDestroy {
         upscaled,
         aggressivePreprocess: this.aggressivePreprocess,
         psm: this.psm,
+        cropApplied: cropResult.applied,
+        cropHeaderPct: this.cropConfig.headerPct,
+        cropFooterPct: this.cropConfig.footerPct,
       },
     };
   }
@@ -272,6 +305,12 @@ export class OcrService implements OnModuleDestroy {
     form.append('OCREngine', '2');
     form.append('scale', 'true');
     form.append('detectOrientation', 'true');
+    // Sprint 250c: `isTable=true` opt-in via OCRSPACE_IS_TABLE=1.
+    // Ativa layout analyser tabular — testar em ticket Mercadona 55,40
+    // (22 itens em 2 colunas nome|preço). Default OFF.
+    if (this.ocrspaceIsTable) {
+      form.append('isTable', 'true');
+    }
     // Blob + filename genérico; filename NUNCA é o imagePath real
     // (poderia carregar userId do path upload) — hardcoded "receipt.jpg".
     form.append('file', new Blob([buf]), 'receipt.jpg');

@@ -28,6 +28,10 @@
  *   node scripts/ocr-benchmark.mjs --psm=6 --aggressive
  *   node scripts/ocr-benchmark.mjs --out=benchmark.md
  *
+ * Sprint 250c (ADR 0060) — spike crop top/bottom:
+ *   --crop-header=10 --crop-footer=15      # % altura descartada antes OCR
+ *   --rawtext=./tmp/ocr-raw                # dump rawText por combo em disco
+ *
  * Tickets em `test-fixtures/ocr/*.jpg|png` (gitignored) + gabarito em
  * `test-fixtures/ocr/ground-truth.json`.
  */
@@ -51,15 +55,26 @@ function parseArgs() {
     const found = args.find((a) => a.startsWith(prefix));
     return found ? found.slice(prefix.length) : null;
   };
+  const getInt = (name) => {
+    const v = getStr(name);
+    if (v == null) return null;
+    const n = parseInt(v, 10);
+    return Number.isFinite(n) ? n : null;
+  };
   return {
     filter: getStr('filter'),
-    onlyPsm: getStr('psm') ? parseInt(getStr('psm'), 10) : null,
+    onlyPsm: getInt('psm'),
     onlyAggressive: args.includes('--aggressive')
       ? true
       : args.includes('--no-aggressive')
         ? false
         : null,
     out: getStr('out'),
+    // Sprint 250c (ADR 0060): crop top/bottom spike.
+    cropHeaderPct: getInt('crop-header'),
+    cropFooterPct: getInt('crop-footer'),
+    // Dump rawText por combo (diagnóstico ticket 55,40).
+    rawtextDir: getStr('rawtext'),
   };
 }
 
@@ -150,11 +165,35 @@ function countItems(text) {
   return n;
 }
 
-async function runCombo(sharp, tesseract, ticketPath, { aggressive, psm }) {
+async function runCombo(
+  sharp,
+  tesseract,
+  ticketPath,
+  { aggressive, psm, cropHeaderPct = 0, cropFooterPct = 0 },
+) {
   // Preprocess
   const base = sharp(ticketPath).rotate().grayscale().normalize();
   const meta = await base.metadata();
   const width = meta.width ?? 0;
+  const height = meta.height ?? 0;
+  // Sprint 250c: crop opt-in ANTES do resize pra não amplificar ruído.
+  let cropApplied = false;
+  if ((cropHeaderPct > 0 || cropFooterPct > 0) && height > 0) {
+    let h = Math.max(0, Math.min(30, cropHeaderPct));
+    let f = Math.max(0, Math.min(30, cropFooterPct));
+    if (h + f > 50) {
+      const scale = 50 / (h + f);
+      h = Math.floor(h * scale);
+      f = Math.floor(f * scale);
+    }
+    const top = Math.floor((h / 100) * height);
+    const bottom = Math.floor((f / 100) * height);
+    const newHeight = height - top - bottom;
+    if (newHeight > 0) {
+      base.extract({ left: 0, top, width, height: newHeight });
+      cropApplied = true;
+    }
+  }
   if (width > 2000) base.resize({ width: 2000 });
   else if (aggressive && width && width < 1500)
     base.resize({ width: 1500, kernel: 'lanczos3' });
@@ -176,6 +215,8 @@ async function runCombo(sharp, tesseract, ticketPath, { aggressive, psm }) {
     date: detectDate(text),
     itemsCount: countItems(text),
     widthBefore: width,
+    heightBefore: height,
+    cropApplied,
   };
 }
 
@@ -189,7 +230,15 @@ function fmtTotal(v) {
 }
 
 async function main() {
-  const { filter, onlyPsm, onlyAggressive, out } = parseArgs();
+  const {
+    filter,
+    onlyPsm,
+    onlyAggressive,
+    out,
+    cropHeaderPct,
+    cropFooterPct,
+    rawtextDir,
+  } = parseArgs();
   const tickets = loadGroundTruth();
   if (tickets.length === 0) {
     console.log(
@@ -229,8 +278,22 @@ async function main() {
           const r = await runCombo(sharp, tesseract, ticketPath, {
             aggressive,
             psm,
+            cropHeaderPct: cropHeaderPct ?? 0,
+            cropFooterPct: cropFooterPct ?? 0,
           });
           const ms = Date.now() - start;
+          // Sprint 250c: dump rawText opt-in pra diagnóstico ticket longo.
+          if (rawtextDir) {
+            const slug = ticket.file
+              .replace(/\s+/g, '_')
+              .replace(/[()]/g, '')
+              .replace(/\.(jpe?g|png)$/i, '');
+            const tag = `agg${aggressive ? 1 : 0}_psm${psm}_ch${
+              cropHeaderPct ?? 0
+            }_cf${cropFooterPct ?? 0}`;
+            const outPath = resolve(rawtextDir, `${slug}_${tag}.txt`);
+            writeFileSync(outPath, r.text ?? '', 'utf8');
+          }
           const totalOk = withinCents(r.total, ticket.total);
           const dateOk = r.date === ticket.purchaseDate;
           const itemsOk =
