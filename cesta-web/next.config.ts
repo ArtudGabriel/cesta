@@ -29,6 +29,7 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "**.dia.es" },
       { protocol: "https", hostname: "**.lidl.es" },
       { protocol: "https", hostname: "**.froiz.com" },
+      { protocol: "https", hostname: "**.eroski.es" },
       { protocol: "https", hostname: "**.aldi.es" },
       { protocol: "https", hostname: "images.openfoodfacts.org" },
       // Sprint 227 (#10 bundle): CDNs externos reais em imageUrl prod que
