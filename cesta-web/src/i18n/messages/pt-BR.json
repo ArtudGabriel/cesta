@@ -619,6 +619,8 @@
     },
     "nutrition": {
       "title": "Informação nutricional",
+      "heading": "Informação nutricional",
+      "noData": "Sem dados nutricionais disponíveis para este produto.",
       "per100g": "por 100g",
       "per100ml": "por 100ml",
       "perUnit": "por unidade",
@@ -642,8 +644,10 @@
     },
     "nutriScore": {
       "label": "Nota nutricional",
+      "noData": "Sem dados",
       "aria": {
-        "badge": "Nota nutricional: {grade}"
+        "badge": "Nota nutricional: {grade}",
+        "noData": "Nota nutricional: sem dados disponíveis"
       },
       "tooltip": {
         "info": "Baseado em calorias, gorduras saturadas, açúcares, sal, fibra e proteínas (por 100g/ml)"
