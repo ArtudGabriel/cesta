@@ -33,9 +33,19 @@ Guards migração (ANTES de trocar REDIS_URL):
 - `scripts/measure-bullmq-commands.mjs --dbsize` confirma total BullMQ cabe < 25MB.
 - Free tier Render KV tem limite de **conexões** (não cmds) → polling cuts Parte A reduzem conexões simultâneas.
 
-### Parte C — Regra nova pra banda
+### Parte C — Regra nova pra banda (user 2026-12-03 vinculante)
 
-Toda feature que adiciona fila/cron/polling: body do PR tem seção **`## Custo estimado`** com cálculo `cmds/dia × US$0.20 / 100k = US$/mês`. Reviewer AJUSTE automático se falta. (Memory `feedback-pr-cost-estimate-mandatory`.)
+**Teto US\$0/mês por serviço** (Render · Neon · Redis · Vercel · Cloudflare · GitHub · OCR.space · ScrapingBee).
+
+Toda sprint que mexe em fila/cron/polling/sync/tráfego/serviço novo tem seção **`## Custo estimado`** no body do PR com **antes/depois US\$/mês**. Acima do teto → PARA + ping Manager antes do merge. **Reviewer REPROVA (não AJUSTE)** se falta. Memory `feedback-pr-cost-estimate-mandatory`.
+
+### Parte D — GDPR Art.17 sem delayed jobs (S257 ADR 0059 add)
+
+Pré-S257: `users.service.deleteMyAccount` enfileirava `queue.add({delay: 30d})`. Delayed jobs vivem só no Redis; Render KV FREE não persiste → restart apagaria schedules → users soft-deletados ficariam sem hard-delete (violação GDPR Art.17).
+
+Pós-S257: `UserCleanupProcessor` registra repeat job `sweep` (cron `0 4 * * *` Europe/Madrid) + boot-catch-up na primeira execução do processo. Sweep chama `repo.findUsersDueForHardDelete(now - 30d)` e enfileira `hard-delete` por user com `jobId` determinístico `hard-delete-<userId>` (dedupe atômico BullMQ). Idempotente sob qualquer perda de estado Redis.
+
+Decisão: dentro do S257 (Boss escolha 2026-12-03). Alternativa S258 pequeno rejeitada pra manter escopo coeso + prazo 2026-12-15 (9 users teste QA soft-deletados 17/11 vencem hard-delete 17/12).
 
 ## Projeção (polling idle 12 queues)
 

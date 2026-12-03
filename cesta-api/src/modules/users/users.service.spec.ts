@@ -282,52 +282,26 @@ describe('UsersService.updateProfile', () => {
     );
   });
 
-  it('deleteMyAccount chama softDeleteWithRevoke + enqueues hard-delete 30d (Sprint 64)', async () => {
+  it('deleteMyAccount chama softDeleteWithRevoke · NÃO enfileira (sweep S257 cuida)', async () => {
+    // Sprint 257 (ADR 0059) refactor: removido delayed job 30d. Sweep diário
+    // UserCleanupProcessor.scheduledSweep + boot-catch-up varre `deletedAt < now-30d`.
     repoMock.findById.mockResolvedValue(fakeUser());
     repoMock.softDeleteWithRevoke.mockResolvedValue(fakeUser());
     await service.deleteMyAccount('u1');
-    // Sprint 94 follow-up: enqueue é fire-and-forget; aguarda microtask flush.
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(repoMock.findById).toHaveBeenCalledWith('u1');
     expect(repoMock.softDeleteWithRevoke).toHaveBeenCalledWith('u1');
-    expect(queueMock.add).toHaveBeenCalledTimes(1);
-    const [jobName, payload, options] = queueMock.add.mock.calls[0] as [
-      string,
-      { userId: string },
-      { delay: number; attempts: number },
-    ];
-    expect(jobName).toBe('hard-delete');
-    expect(payload).toEqual({ userId: 'u1' });
-    expect(options.delay).toBe(30 * 24 * 60 * 60 * 1000);
-    expect(options.attempts).toBe(3);
+    expect(queueMock.add).not.toHaveBeenCalled();
   });
 
-  it('deleteMyAccount user já deletado → USERS.ALREADY_DELETED (não enqueue)', async () => {
+  it('deleteMyAccount user já deletado → USERS.ALREADY_DELETED', async () => {
     repoMock.findById.mockResolvedValue(null);
     await expect(service.deleteMyAccount('u1')).rejects.toMatchObject({
       errorCode: 'USERS.ALREADY_DELETED',
     });
     expect(repoMock.softDeleteWithRevoke).not.toHaveBeenCalled();
     expect(queueMock.add).not.toHaveBeenCalled();
-  });
-
-  it('deleteMyAccount não bloqueia HTTP quando queue.add rejeita (Sprint 94 fix)', async () => {
-    repoMock.findById.mockResolvedValue(fakeUser());
-    repoMock.softDeleteWithRevoke.mockResolvedValue(fakeUser());
-    queueMock.add.mockRejectedValue(new Error('Redis timeout'));
-    // Silence logger + Sentry pra não poluir test output.
-    jest.spyOn(service['logger'], 'error').mockImplementation(() => undefined);
-
-    // Deve resolver sem throw — enqueue é detached/fire-and-forget.
-    await expect(service.deleteMyAccount('u1')).resolves.toBeUndefined();
-
-    // Flush microtask pra confirmar que enqueue tentou mas falhou isolado.
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(queueMock.add).toHaveBeenCalledTimes(1);
-    expect(service['logger'].error).toHaveBeenCalledWith(
-      expect.stringContaining('hard-delete enqueue failed userId=u1'),
-    );
   });
 
   it('PATCH prefersVegan=true + user tem FamilyProfile → restrictions ganha "vegan" (Sprint 65)', async () => {

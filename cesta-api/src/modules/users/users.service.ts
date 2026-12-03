@@ -27,8 +27,6 @@ import {
 } from './user-cleanup.constants';
 import { UsersRepository } from './users.repository';
 
-const HARD_DELETE_DELAY_MS = 30 * 24 * 60 * 60 * 1000;
-
 export interface CreateUserInput {
   email?: string;
   phone?: string;
@@ -47,6 +45,9 @@ export class UsersService {
 
   constructor(
     private readonly usersRepository: UsersRepository,
+    // Sprint 257 (ADR 0059): queue injetada só pra admin-cancel-delete
+    // precisar remover o job agendado (pre-S257 fluxo). Sweep diário
+    // em UserCleanupProcessor é agora o único enfileirador do hard-delete.
     @InjectQueue(USER_CLEANUP_QUEUE)
     private readonly userCleanupQueue: Queue<HardDeleteJob>,
     // Sprint 65 bidirectional sync: forwardRef pra quebrar cycle com
@@ -344,13 +345,16 @@ export class UsersService {
    * consent. User que chama DELETE na própria conta já estava autenticado,
    * então o guard garante que só o dono dispara.
    *
-   * Sprint 94 follow-up: BullMQ enqueue é fire-and-forget pra não bloquear
-   * resposta HTTP. Redis lento/indisponível causava timeout 45s pro frontend
-   * mesmo com soft-delete já persistido. GDPR Art.17 é cumprido no momento
-   * do soft-delete (deletedAt + hardDeleteScheduledAt setados em transação);
-   * o job BullMQ é apenas o trigger de limpeza em 30d. Se enqueue falhar,
-   * hardDeleteScheduledAt no DB permite um scanner de reconciliação futuro
-   * recuperar o cleanup. Falha é logada + Sentry pra alerting.
+   * Sprint 94 follow-up: BullMQ enqueue era fire-and-forget pra não bloquear
+   * resposta HTTP.
+   *
+   * Sprint 257 (ADR 0059) refactor: removida a via "delayed job 30d"
+   * (`queue.add({delay: 30d})`). Render KV FREE não persiste · qualquer
+   * restart perde delayed jobs · user soft-deletado ficaria sem hard-delete.
+   * Agora `UserCleanupProcessor.scheduledSweep` (cron diário 04:00 CET +
+   * boot-catch-up) varre `deletedAt < now - 30d` e enfileira. GDPR Art.17
+   * cumprido via sweep idempotente · `hardDeleteScheduledAt` fica no DB
+   * só pra UI exibir "sua conta será apagada em N dias".
    */
   async deleteMyAccount(userId: string): Promise<void> {
     const user = await this.usersRepository.findById(userId);
@@ -362,31 +366,7 @@ export class UsersService {
       );
     }
     await this.usersRepository.softDeleteWithRevoke(userId);
-    void this.enqueueHardDeleteDetached(userId);
-  }
-
-  private async enqueueHardDeleteDetached(userId: string): Promise<void> {
-    try {
-      await this.userCleanupQueue.add(
-        'hard-delete',
-        { userId },
-        {
-          delay: HARD_DELETE_DELAY_MS,
-          attempts: 3,
-          backoff: { type: 'exponential', delay: 60_000 },
-          removeOnComplete: 100,
-          removeOnFail: 50,
-        },
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.logger.error(
-        `hard-delete enqueue failed userId=${userId}: ${msg}`,
-      );
-      Sentry.captureException(err, {
-        tags: { feature: 'hard-delete-enqueue' },
-        extra: { userId },
-      });
-    }
+    // Sweep diário faz o resto (S257 ADR 0059). Sem enqueue imediato:
+    // delayed job seria perdido em qualquer restart do Redis.
   }
 }
