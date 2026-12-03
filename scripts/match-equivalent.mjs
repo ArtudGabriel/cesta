@@ -167,8 +167,17 @@ function bucketize(rows) {
   let droppedBySize = 0;
   let droppedHuevosNoQty = 0;
   let droppedHuevosWholesale = 0;
+  // Sprint 264b (Boss fix 6): extractBrand(name) PRIORIDADE ANTES de r.brand.
+  // Motivo: adapters guardam brand=null (Mercadona Hacendado private) OR
+  // store label wrong ("Vino tinto Don Simón" @mercadona veio Hacendado via
+  // inferPrivateLabel). Name sempre tem brand no formato "Produto Marca".
+  // Fallback r.brand só quando extractBrand retorna null.
+  // Sprint 264b (dedup): coleção pra guard distinct ids.
+  const seenIds = new Set();
   for (const r of rows) {
-    const extractedBrand = r.brand ?? extractBrand(r.name);
+    if (seenIds.has(r.id)) continue;
+    seenIds.add(r.id);
+    const extractedBrand = extractBrand(r.name) ?? r.brand;
     const typeKey = classifyTypeKey(r.name, extractedBrand);
     if (!typeKey) {
       droppedByType += 1;
@@ -210,8 +219,10 @@ function bucketize(rows) {
     } else {
       // Sprint 245b (Boss rule 6): size AUTORITATIVA vem de
       // Product.packageSize+packageUnit; fallback ao parse do nome.
-      // Null → produto FORA do piloto (não inferir).
-      size = canonicalSize(r.name, r.package_size, r.package_unit);
+      // Sprint 264b (Boss fix 1): new cats (cerveza/zumo/galletas/harina/
+      // salchichas/yogur_bebible) usam name-first (DIA guarda packageSize
+      // 1L referência inflando buckets) · ver NAME_FIRST_SIZE_TYPES.
+      size = canonicalSize(r.name, r.package_size, r.package_unit, typeKey);
       if (!size) {
         droppedBySize += 1;
         continue;
@@ -228,9 +239,17 @@ function bucketize(rows) {
         sizeStr: sizeCanon(size),
         variantKey: variantCanon(r.name, typeKey, r.package_size, r.package_unit),
         members: [],
+        // Sprint 264b: dedupe por (super+name+brand) dentro do bucket. Rows
+        // c/ ids distintos mas mesmo (super,name,brand) = duplicata DB (sync
+        // criou 2 produtos pro mesmo SKU · diferente externalId).
+        dedupKeys: new Set(),
       });
     }
-    buckets.get(key).members.push({
+    const bucket = buckets.get(key);
+    const dedupKey = `${(r.super_slugs?.[0] ?? '')}|${(brand ?? '').toLowerCase()}|${(r.name ?? '').toLowerCase().trim()}`;
+    if (bucket.dedupKeys.has(dedupKey)) continue;
+    bucket.dedupKeys.add(dedupKey);
+    bucket.members.push({
       id: r.id,
       name: r.name,
       brand,

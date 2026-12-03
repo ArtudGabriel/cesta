@@ -1161,46 +1161,82 @@ test('galletas sem variante requerida → FORA', () => {
   assert.equal(classifyTypeKey('Galletas Hacendado'), null);
 });
 
-console.log('\nclassifyTypeKey — Sprint 264 cerveza');
-test('cerveza default/sin-alcohol cross-brand', () => {
-  assert.equal(classifyTypeKey('Cerveza especial Mahou'), 'cerveza');
+console.log('\nclassifyTypeKey — Sprint 264 cerveza (S264b strict)');
+test('cerveza clásica Heineken/Mahou aceita', () => {
   assert.equal(classifyTypeKey('Cerveza Heineken'), 'cerveza');
-  assert.equal(classifyTypeKey('Cerveza 0,0% sin alcohol tostada Mahou'), 'cerveza');
-  assert.equal(classifyTypeKey('Cerveza sin gluten 0,0% sin alcohol tostada Mahou'), 'cerveza');
+  assert.equal(classifyTypeKey('Cerveza Mahou'), 'cerveza');
 });
-test('cerveza OUT aromatizada/radler/sabor', () => {
-  // Radler cai no CERVEZA_VARIANT_PATTERNS como variant mas o guard OUT
-  // não lista; let classifyCerveza accept, não falsa. Mas aromatizada FORA.
+test('S264b cerveza OUT especial/sin-alcohol/tostada/trigo/radler/negra/IPA', () => {
+  // Boss fix 4: cerveza vira muito strict · só lager/rubia padrão.
+  assert.equal(classifyTypeKey('Cerveza especial Mahou'), null);
+  assert.equal(classifyTypeKey('Cerveza 0,0% sin alcohol tostada Mahou'), null);
+  assert.equal(classifyTypeKey('Cerveza sin gluten 0,0% sin alcohol tostada Mahou'), null);
+  assert.equal(classifyTypeKey('Cerveza negra Ambar'), null);
+  assert.equal(classifyTypeKey('Cerveza tostada Alhambra'), null);
+  assert.equal(classifyTypeKey('Cerveza de trigo Franziskaner'), null);
+  assert.equal(classifyTypeKey('Cerveza IPA Guinness'), null);
+  assert.equal(classifyTypeKey('Cerveza Radler Falke'), null);
+  assert.equal(classifyTypeKey('Cerveza reserva 1925 Alhambra'), null);
+});
+test('cerveza OUT aromatizada/sabor/marcas premium (S264b)', () => {
   assert.equal(classifyTypeKey('Cerveza aromatizada Desperados'), null);
   assert.equal(classifyTypeKey('Cerveza sabor limón Falke'), null);
+  assert.equal(classifyTypeKey('Cerveza Voll Damm'), null);
+  assert.equal(classifyTypeKey('Cerveza Corona Extra'), null);
+  assert.equal(classifyTypeKey('Cerveza 8.6 Belgian'), null);
 });
 
-console.log('\nclassifyTypeKey — Sprint 264 vino_tinto');
-test('vino tinto cepa/crianza cross-brand', () => {
-  assert.equal(classifyTypeKey('Vino tinto crianza Cune DO Rioja'), 'vino_tinto');
-  assert.equal(classifyTypeKey('Vino tinto tempranillo Elegido'), 'vino_tinto');
-  assert.equal(classifyTypeKey('Vino tinto reserva Coto de Imaz DO Rioja'), 'vino_tinto');
-});
-test('vino OUT blanco/rosado/espumoso/dulce', () => {
-  assert.equal(classifyTypeKey('Vino blanco Don Simón'), null);
-  assert.equal(classifyTypeKey('Vino rosado Casón Histórico'), null);
-  assert.equal(classifyTypeKey('Vino espumoso Freixenet'), null);
-  assert.equal(classifyTypeKey('Vino tinto dulce Pedro Ximénez'), null);
-});
-test('vino tinto sem palavra "tinto" → FORA', () => {
-  assert.equal(classifyTypeKey('Vino crianza Cune DO Rioja'), null);
-});
+// Sprint 264b: vino_tinto REMOVIDO do piloto (Boss VETO). Specs de vino
+// deletados · marca/D.O. define produto não commodity.
 
-console.log('\nclassifyTypeKey — Sprint 264 zumo');
-test('zumo naranja/manzana cross-brand', () => {
+console.log('\nclassifyTypeKey — Sprint 264 zumo (S264b sabor obrigatório)');
+test('zumo com sabor fruta cross-brand', () => {
   assert.equal(classifyTypeKey('Zumo de naranja Hacendado'), 'zumo');
   assert.equal(classifyTypeKey('Zumo de manzana Hacendado'), 'zumo');
   assert.equal(classifyTypeKey('Zumo de naranja recién exprimido 1 L'), 'zumo');
+  assert.equal(classifyTypeKey('Zumo tropical Granini'), 'zumo');
+});
+test('S264b zumo sem sabor detectado → FORA', () => {
+  // Boss fix 5: sabor OBRIGATÓRIO. Nomes sem fruta explícita viram ambíguos.
+  assert.equal(classifyTypeKey('Zumo Dia'), null);
+  assert.equal(classifyTypeKey('Zumo con hierro ActivNutri'), null);
+  assert.equal(classifyTypeKey('Zumo vitaminado Frutaria'), null);
 });
 test('zumo OUT néctar/gazpacho/smoothie', () => {
   assert.equal(classifyTypeKey('Néctar de naranja Don Simón'), null);
   assert.equal(classifyTypeKey('Gazpacho Hacendado'), null);
   assert.equal(classifyTypeKey('Smoothie tropical Alvalle'), null);
+});
+
+console.log('\nclassifyTypeKey — Sprint 264b harina frituras variante');
+test('S264b harina especial frituras → variante distinta de trigo genérico', () => {
+  assert.equal(classifyTypeKey('Harina semolosa de trigo Hacendado especial para fritos'), 'harina');
+  assert.equal(classifyTypeKey('Harina especial frituras Hacendado'), 'harina');
+  // Variant canon separa frituras de trigo puro
+  const variant1 = variantCanon('Harina semolosa de trigo Hacendado especial para fritos', 'harina');
+  const variant2 = variantCanon('Harina de trigo Hacendado', 'harina');
+  assert.notEqual(variant1, variant2);
+});
+
+console.log('\ncanonicalSize — Sprint 264b name-first p/ cats novas');
+test('cerveza: DIA packageSize=1000ml referência, name 33cl ganha', () => {
+  const size = canonicalSize('Cerveza Mahou 33 cl', 1000, 'MILLILITER', 'cerveza');
+  assert.equal(size.value, 330);
+  assert.equal(size.unit, 'ml');
+});
+test('cerveza: pack 12×330 name-first', () => {
+  const size = canonicalSize('Cerveza Mahou 12 x 330 ml', 1000, 'MILLILITER', 'cerveza');
+  assert.equal(size.value, 330);
+  assert.equal(size.pack, 12);
+});
+test('zumo: name-first', () => {
+  const size = canonicalSize('Zumo de naranja Hacendado 200 ml', 1000, 'MILLILITER', 'zumo');
+  assert.equal(size.value, 200);
+});
+test('leche legacy: DB-first preservado', () => {
+  // Nome sem tamanho + DB tem → usa DB.
+  const size = canonicalSize('Leche entera Hacendado brik', 1000, 'MILLILITER', 'leche-entera');
+  assert.equal(size.value, 1000);
 });
 
 console.log(`\n${pass} pass · ${fail} fail`);

@@ -1,8 +1,8 @@
-# ADR 0074 — Equivalente piloto expand +7 cats (S264)
+# ADR 0074 — Equivalente piloto expand +7 cats (S264 + S264b)
 
-**Status**: Proposto
-**Data**: 2026-12-03
-**Sprint**: S264 (MVP Bloco 3 matching P0-CORE)
+**Status**: Proposto · revisão S264b aplicada (Boss VETO original · fixes 1-7)
+**Data**: 2026-12-03 (S264) · 2026-12-03 (S264b revisão)
+**Sprint**: S264 (MVP Bloco 3 matching P0-CORE) + S264b (Boss fixes)
 **Autor**: Dev (Cesta banda)
 
 ## Contexto
@@ -172,6 +172,110 @@ Boss decide: aceitar 87 OR expand mais cats (zumo esgotou cross-super
 - Dry-run default · `--apply` só Boss após OK user (feedback-dryrun-dev-apply-boss).
 - Head-noun strict · OUT guards · variant obrigatória onde fragmentado.
 - Multipack mismatch=0 DoD S260c preservado.
+
+## Sprint 264b — Boss VETO + 7 fixes (revisão)
+
+Boss 2026-12-03 ~21:40 rodou dry-run completo e VETOU `--apply` do S264
+original. 4% inflado/errado. Fixes aplicados no mesmo PR #265:
+
+### Fix 1 — SIZE DIA bug (name-first pra cats novas)
+
+DIA guarda `package_size=1 LITER` referência pra todos produtos cerveza
+(observado "Mahou 33 cl" + "1 L" ambos com packageSize=1000). `sizeFromDb`
+inflava bucket `[cerveza · 1000ml]` com 74 membros mistos. Fix:
+`NAME_FIRST_SIZE_TYPES` (cerveza/zumo/galletas/harina/salchichas/
+yogur_bebible) → `canonicalSize` prefere `parseSize(name)` sempre.
+Cerveza extra em `NAME_ONLY_SIZE_TYPES`: null name-size = FORA (Mercadona
+cerveza sem size no name drop · DB total não é confiável). Também
+`parseSize` ganhou suporte a `cl` (33 cl → 330 ml · spanish beer).
+
+### Fix 2 — DUPLICATAS (dedupe distinct id + name+brand+super)
+
+DB tem produtos com IDs distintos mas mesmo nome/brand/super (sync
+criou duplicatas por externalId diferente). Fix: `seenIds` guard no
+loop fetchCandidates + `bucket.dedupKeys` dedupe por `(super|brand|
+name)` dentro de bucket.
+
+### Fix 3 — VINO_TINTO REMOVIDO
+
+Boss rule: marca/D.O. define produto, não commodity equivalente.
+Removido classifier + variant patterns + specs. Zero groups vino.
+
+### Fix 4 — CERVEZA strict
+
+Expand `CERVEZA_OUT` massivo: especial/radler/sin alcohol/sin
+gluten/sin filtrar/tostada/trigo/negra/IPA/reserva/premium/roja/
+doble malta/extra 1906/5 estrellas/shandy/sabor/aromatizada/etc.
+Também pre-strip brand match: Voll Damm, 8.6, Corona, Desperados,
+Cruzcampo, Budweiser, Pilsner, Franz, Alhambra → FORA. Precisão
+sobre recall.
+
+### Fix 5 — ZUMO sabor obrigatório
+
+`ZUMO_FRUTA_REQUIRED` adicionado: nome DEVE conter naranja/manzana/
+melocotón/piña/tomate/uva/clementina/mango/limón/pomelo/fresa/
+maracuyá/tropical/multifrutas/mezcla de frutas. Sem detecção →
+FORA. Também OUT expand: hierro/electrolitos/vitamin/funcional/
+energético (zumos funcionais mistos).
+
+### Fix 6 — Brand extractBrand priority
+
+`extractedBrand = extractBrand(r.name) ?? r.brand` (invertido do
+`r.brand ?? extractBrand`). KNOWN_BRANDS expandido: Don Simón,
+Don Simon, Granini, Minute Maid, Zumosol, Pago, Juver. Vino tinto
+Don Simón @mercadona NÃO vira Hacendado mais.
+
+### Fix 7 — Harina "especial frituras" variante
+
+`HARINA_VARIANT_PATTERNS.harina_frituras: /especial\s+(frituras?|
+fritos?)/i` adicionado. `HARINA_VARIANT_REQUIRED` também atualizado
+pra aceitar "especial frituras/fritos" como variante válida.
+"Harina semolosa de trigo Hacendado especial para fritos" vira
+bucket próprio em vez de misturar com trigo genérico.
+
+## Resultados pós-S264b
+
+Baseline pré-S264 (S260c prod): **57 grupos 2+ supers · 556 members ·
+~2.8% multi**.
+
+Dry-run S264 (buggy original Boss VETO): 169 groups · 1169 members
+(inflado por duplicatas) · 87 cross-super · 2175 classified · **4.00%**.
+
+**Dry-run S264b (este PR final · prod read-only 2026-12-03)**:
+
+| Métrica | S260c | S264 | **S264b** |
+|---|---|---|---|
+| Groups total | 92 | 169 | **134** |
+| Total members | 556 | 1169 | **443** |
+| Groups 2+ supers | 57 | 87 | **82** |
+| Classified | ~2010 | 2175 | **1653** |
+| Multipack mismatch | 0 | 0 | **0** |
+| % multi (/classified) | 2.84% | 4.00% | **4.96%** |
+
+**+25 cross-super** vs baseline S260c (+43.9%). Members shrunk 44% por
+dedupe (443 vs 1169). Precision > recall por Boss rule.
+
+**Meta Boss ≥5%**: 4.96% · gap -0.04pp (gap 1 grupo). Boss aceita OR
+expand próxima sprint. Precisão preservada = Boss "não afrouxar
+critério p/ bater número" cumprido.
+
+### Cross-super novas cats
+
+```
+galletas:       7
+harina:         8
+salchichas:     1
+zumo:           9
+cerveza:        0  (strict rule precision-first)
+yogur_bebible:  0  (26 prod fragmentaram variante+size)
+```
+
+### Spec verification
+
+`node scripts/lib/equivalent-types.spec.mjs`: **174 pass · 0 fail**
+(170 pré-S264b + 4 novos: cerveza strict · harina frituras · zumo
+sabor obrigatório · canonicalSize name-first). Legacy spec yogur
+sabor/liquido/coco ajustados pra nova classe yogur_bebible.
 
 ## Referências
 

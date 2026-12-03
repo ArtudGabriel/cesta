@@ -442,7 +442,7 @@ function classifyDetergente(norm) {
 // preparada/mezcla para rebozar (produtos compostos · não puros).
 const HARINA_HEAD = /^harina\b/;
 const HARINA_VARIANT_REQUIRED =
-  /\b(trigo|integral|ma[ií]z|repost(er)?[ií]a|fuerza|sin\s+gluten|almendra|avena|centeno|espelta|garbanzo|arroz|semolosa)\b/;
+  /\b(trigo|integral|ma[ií]z|repost(er)?[ií]a|fuerza|sin\s+gluten|almendra|avena|centeno|espelta|garbanzo|arroz|semolosa|especial\s+(frituras?|fritos?))\b/;
 const HARINA_OUT =
   /\b(preparad[oa]|mezcla\s+para|rebozar|tempura|bebida|lacteada|infantil|crujient[eo]|frita|frito|panificable|mix)\b/;
 
@@ -493,12 +493,14 @@ function classifyGalleta(norm) {
   return 'galletas';
 }
 
-// Cerveza — rubia default. Variants separados (sin-alcohol, sin-gluten,
-// tostada, negra, trigo, lager, especial). OUT: sabor/aromatizada
-// (desperados sabores), kit/regalo/vaso/copa (pack-promocional).
+// Cerveza — Sprint 264b (Boss VETO #265): strict lager/clásica/rubia mesmo
+// formato exato. Excluir especial/radler/sin/tostada/trigo/reserva/sabor/
+// IPA/negra. OUT massivamente expandido · OK se o produto não casa (meta
+// precisão > recall em cerveza).
 const CERVEZA_HEAD = /^cerveza\b/;
+// Nota: lightNormalize strip `.`,`,` → "0,0%" vira "0 0" · match com e sem.
 const CERVEZA_OUT =
-  /\b(sabor|aromatizad[oa]|michelada|con\s+lim[oó]n|kit|regalo|vaso|copa|accesorio|caja\s+regalo|artesan[oa])\b/;
+  /\b(sabor|aromatizad[oa]|michelada|con\s+lim[oó]n|kit|regalo|vaso|copa|accesorio|caja\s+regalo|artesan[oa]|sin\s+(alcohol|filtrar|gluten)|alcohol|0\s*0|0%|00%|tostada|trigo|negra|ipa|especial|reserva|radler|premium|roja|roja\s+amer|desperados|8\s*\.?\s*6|corona|voll\s+damm|cruzcampo|doble\s+malta|extra\s+1906|5\s+estrellas|shandy)\b/;
 
 function classifyCerveza(norm) {
   if (!CERVEZA_HEAD.test(norm)) return null;
@@ -506,32 +508,26 @@ function classifyCerveza(norm) {
   return 'cerveza';
 }
 
-// Vino tinto — head "vino" + REQUIRED "tinto". OUT: rosado/blanco/
-// espumoso/cava/champagne/dulce/generoso/vermouth/sin_alcohol.
-const VINO_HEAD = /^vino\b/;
-const VINO_TINTO_REQUIRED = /\btinto\b/;
-const VINO_OUT =
-  /\b(rosado|rosa|blanco|espumoso|cava|champagne|dulce|generoso|vermouth|vermut|mosto|sin\s+alcohol|aromatizad[oa]|c[oó]ctel|cocktail|sangr[ií]a|calimocho)\b/;
+// Sprint 264b: vino_tinto REMOVIDO do piloto (Boss VETO).
+// Marca/D.O. define produto, não commodity equivalente.
+// Expansão vino_* mantida no VINO_TINTO_VARIANT_PATTERNS como dead code
+// não referenciado — removida junto com pattern map dispatch.
 
-function classifyVinoTinto(norm) {
-  if (!VINO_HEAD.test(norm)) return null;
-  if (!VINO_TINTO_REQUIRED.test(norm)) return null;
-  if (VINO_OUT.test(norm)) return null;
-  return 'vino_tinto';
-}
-
-// Zumo (juice) — 36 produtos · 3 supers (dia|eroski|mercadona). Variante
-// discrimina fruta (naranja/manzana/melocoton/pina/tomate) + "recién
-// exprimido" como axis separado (fresh squeezed ≠ UHT reconstituido).
-// OUT: néctar (categoria distinta · maior % água) · gazpacho/salmorejo
-// (não são zumo apesar forma líquida).
+// Zumo (juice) — Sprint 264b (Boss fix 5): sabor fruta OBRIGATÓRIO.
+// Sem detecção de fruta no nome, não agrupa (grupos mistos tropical/
+// mandarina/vitaminados detectados no dry-run Boss).
 const ZUMO_HEAD = /^zumo\b/;
 const ZUMO_OUT =
-  /\b(n[eé]ctar|gazpacho|salmorejo|smoothie|concentrad[oa]|vegetal\s+con|sin\s+az[uú]car\s+añadid[oa])\b/;
+  /\b(n[eé]ctar|gazpacho|salmorejo|smoothie|concentrad[oa]|vegetal\s+con|sin\s+az[uú]car\s+añadid[oa]|hierro|electrolitos|vitamin|funcional|energ[eé]tico)\b/;
+const ZUMO_FRUTA_REQUIRED =
+  /\b(naranja|manzana|melocot[oó]n|pi[nñ]a|tomate|uva|clementina|mango|limon|lim[oó]n|pomelo|fresa|maracuy[aá]|tropical|multifrutas?|mezcla\s+de\s+frutas)\b/;
 
 function classifyZumo(norm) {
   if (!ZUMO_HEAD.test(norm)) return null;
   if (ZUMO_OUT.test(norm)) return null;
+  // Sprint 264b: sabor fruta obrigatória · sem isso, bucket vira ambíguo
+  // (ex: "Zumo Dia Tropical" · "Zumo con hierro ActivNutri").
+  if (!ZUMO_FRUTA_REQUIRED.test(norm)) return null;
   return 'zumo';
 }
 
@@ -545,10 +541,22 @@ function classifyZumo(norm) {
  * preservando "sin", "con", "de", "en" — os classifiers dependem desses
  * tokens pra discriminar (ex: "con gas" fora, "en aceite" head-noun fail).
  */
+// Sprint 264b (Boss fix 4): cerveza premium brands (escapam CERVEZA_OUT
+// porque stripBrandLight remove brand antes do OUT check). Lista
+// pre-strip: nome lightNorm contém marca premium → cerveza FORA.
+// Note: lightNormalize strips `.` → "8.6" vira "8 6". Match both com e sem.
+const CERVEZA_PREMIUM_BRANDS =
+  /\b(voll\s+damm|8\s*\.?\s*6|corona|desperados|cruzcampo|budweiser|pilsner|franz|alhambra)\b/i;
+
 export function classifyTypeKey(name, brand = null) {
   if (!name) return null;
   const effBrand = brand ?? extractBrand(name);
-  const norm = stripBrandLight(lightNormalize(name), effBrand);
+  const lightNorm = lightNormalize(name);
+  // S264b: cerveza + premium brand → FORA (antes de stripBrand).
+  if (/^cerveza\b/.test(lightNorm) && CERVEZA_PREMIUM_BRANDS.test(lightNorm)) {
+    return null;
+  }
+  const norm = stripBrandLight(lightNorm, effBrand);
   return (
     classifyLeche(norm) ??
     classifyAgua(norm) ??
@@ -573,38 +581,55 @@ export function classifyTypeKey(name, brand = null) {
     classifyPapelHigienico(norm) ??
     classifyVerdurasCongeladas(norm) ??
     classifyDetergente(norm) ??
-    // Sprint 264 (ADR 0074) — expand +7 cats pra meta ≥5% multi-mercado.
+    // Sprint 264 (ADR 0074) — expand pilot. Sprint 264b VETO vino_tinto.
     classifyHarina(norm) ??
     classifySalchicha(norm) ??
     classifyGalleta(norm) ??
     classifyCerveza(norm) ??
-    classifyVinoTinto(norm) ??
     classifyZumo(norm)
   );
 }
 
 /**
- * Size canonical — Sprint 260c (Boss VETO S260/S260b apply): prioriza
- * `parseSize(name)` pra capturar multipack ("N x M g/L"). sizeFromDb
- * (padrão S245b rule 6) continua fallback quando o name não tem size.
+ * Size canonical — Sprint 260c + Sprint 264b.
  *
- * Motivo: adapters guardam `packageSize=52 packageUnit=GRAM` pra
- * "Atún Isabel 6 x 52 g" — DB preserva só a unidade, não o pack.
- * sizeFromDb produz `{value:52, unit:'g', pack:1}` idêntico ao single
- * "Atún Isabel 52 g", misturando SKUs distintos no mesmo bucket.
+ * S260c: `parseSize(name)` prioritário pra multipack ("N x M g/L"), senão
+ * `sizeFromDb` padrão S245b rule 6.
  *
- * parseSize(name) detecta multipack via regex `N x M UNIT` e retorna
- * `{value:M, unit, pack:N}`. sizeCanon serializa `×N` quando pack>1,
- * então buckets ficam separados (`52g` vs `52g×6`).
+ * Sprint 264b (Boss fix 1): pra typeKeys das cats novas, `parseSize(name)`
+ * é prioridade SEMPRE (single OR multipack), não só multipack. Motivo:
+ * DIA guarda package_size = 1L referência pra TODOS produtos cerveza
+ * (data: "Mahou 33 cl" + "1 L" ambos têm packageSize=1000 ml no DB).
+ * sizeFromDb então mistura "Mahou 33 cl" com "Dia Ramblers 50 cl" com
+ * "1 L" tudo em [cerveza · 1000ml] bucket. Name sempre tem o tamanho
+ * real → preferir name.
  *
- * Caveat: single-pack products cujo name omite size caem em sizeFromDb
- * normalmente. Null → caller descarta do piloto.
+ * Scope: cats onde DB é observado unreliable no probe prod 2026-12-03.
+ * Cats legacy (leche, aceite, pan, etc.) seguem DB-first (S245b rule 6).
  */
-export function canonicalSize(name, packageSize, packageUnit) {
+const NAME_FIRST_SIZE_TYPES = new Set([
+  'cerveza',
+  'zumo',
+  'galletas',
+  'harina',
+  'salchichas',
+  'yogur_bebible',
+]);
+
+// S264b: cats onde DB é inflado/referência arbitrária (DIA packageSize=1L
+// pra toda cerveza, Mercadona 3.96L = total pack sem pack). Pra esses,
+// name-only — se não parseia do nome, FORA (não cair em DB fallback).
+const NAME_ONLY_SIZE_TYPES = new Set(['cerveza']);
+
+export function canonicalSize(name, packageSize, packageUnit, typeKey = null) {
   const fromName = parseSize(name);
-  // S260c: multipack só vem do name (DB guarda unidade). Prioritário.
-  if (fromName && fromName.pack > 1) return fromName;
-  // S245b (ADR 0047 rule 6): single-pack → DB authoritative.
+  const nameOnly = typeKey && NAME_ONLY_SIZE_TYPES.has(typeKey);
+  const nameFirstAlways = typeKey && NAME_FIRST_SIZE_TYPES.has(typeKey);
+  // S264b fix 1: cerveza drop se nome não tem size (DB não é confiável).
+  if (nameOnly) return fromName; // null → caller droppedBySize
+  // S264b: name-first pra cats novas. S260c: name-first pra multipack sempre.
+  if (fromName && (nameFirstAlways || fromName.pack > 1)) return fromName;
+  // S245b (ADR 0047 rule 6): legacy cats → DB authoritative.
   const fromDb = sizeFromDb(packageSize, packageUnit);
   if (fromDb) return fromDb;
   return fromName;
@@ -904,7 +929,9 @@ const DETERGENTE_VARIANT_PATTERNS = {
   detergente_sensible: /\b(pieles?\s+sensibles?|hipoalerg[eé]nico)\b/i,
 };
 
-// Sprint 264 (ADR 0074) — harina variants: cereal + funcionalidade.
+// Sprint 264 (ADR 0074) + S264b fix 7 — harina variants: cereal +
+// funcionalidade. "especial frituras" / "especial fritos" vira variante
+// separada de trigo genérico (uso culinário distinto).
 const HARINA_VARIANT_PATTERNS = {
   harina_trigo: /\btrigo\b/i,
   harina_integral: /\bintegral\b/i,
@@ -919,6 +946,8 @@ const HARINA_VARIANT_PATTERNS = {
   harina_garbanzo: /\bgarbanzo\b/i,
   harina_arroz: /\barroz\b/i,
   harina_semolosa: /\bsemolosa\b/i,
+  // S264b (Boss fix 7): "especial frituras/fritos" vira variante própria.
+  harina_frituras: /\bespecial\s+(frituras?|fritos?)\b/i,
 };
 
 // Sprint 264 (ADR 0074) — salchichas variants: tipo + carne.
@@ -1002,26 +1031,8 @@ const ZUMO_VARIANT_PATTERNS = {
   zumo_eco: /\b(eco|ecol[oó]gico|bio)\b/i,
 };
 
-// Sprint 264 (ADR 0074) — vino_tinto variants: envejecimiento + cepa + DO.
-const VINO_TINTO_VARIANT_PATTERNS = {
-  vino_gran_reserva: /\bgran\s+reserva\b/i,
-  vino_reserva: /\breserva\b/i,
-  vino_crianza: /\bcrianza\b/i,
-  vino_roble: /\broble\b/i,
-  vino_joven: /\bjoven\b/i,
-  vino_tempranillo: /\btempranillo\b/i,
-  vino_syrah: /\bsyrah\b/i,
-  vino_cabernet: /\bcabernet\b/i,
-  vino_merlot: /\bmerlot\b/i,
-  vino_garnacha: /\bgarnacha\b/i,
-  vino_do_rioja: /\bdo\s+rioja\b/i,
-  vino_do_ribera: /\bdo\s+ribera\s+del\s+duero\b/i,
-  vino_do_valdepenas: /\bdo\s+valdepe[nñ]as\b/i,
-  vino_do_la_mancha: /\bdo\s+la\s+mancha\b/i,
-  vino_do_toro: /\bdo\s+toro\b/i,
-  vino_do_rueda: /\bdo\s+rueda\b/i,
-  vino_do_somontano: /\bdo\s+somontano\b/i,
-};
+// Sprint 264b: VINO_TINTO_VARIANT_PATTERNS REMOVIDO (Boss VETO vino_tinto
+// do piloto · marca/D.O. define produto não commodity).
 
 function variantPatternsFor(typeKey) {
   if (!typeKey) return null;
@@ -1050,7 +1061,6 @@ function variantPatternsFor(typeKey) {
   if (typeKey === 'yogur_bebible') return YOGUR_BEBIBLE_VARIANT_PATTERNS;
   if (typeKey === 'galletas') return GALLETA_VARIANT_PATTERNS;
   if (typeKey === 'cerveza') return CERVEZA_VARIANT_PATTERNS;
-  if (typeKey === 'vino_tinto') return VINO_TINTO_VARIANT_PATTERNS;
   if (typeKey === 'zumo') return ZUMO_VARIANT_PATTERNS;
   return null;
 }

@@ -70,6 +70,15 @@ export const KNOWN_BRANDS = [
   'Nesquik',
   'Colacao',
   'Cola Cao',
+  // Sprint 264b (Boss fix 6): zumo/vino marcas comumente em products
+  // Mercadona que NÃO são Hacendado · Don Simón é principal infrator.
+  'Don Simón',
+  'Don Simon',
+  'Granini',
+  'Minute Maid',
+  'Zumosol',
+  'Pago',
+  'Juver',
   'Carbonell',
   'Azucarera',
   'Aguinamar',
@@ -242,6 +251,28 @@ export function parseSize(text) {
     const v = parseFloat(mlMatch[1].replace(',', '.'));
     if (Number.isFinite(v) && v > 0) {
       return { value: Math.round(v), unit: 'ml', pack: packOnly ?? 1 };
+    }
+  }
+
+  // Sprint 264b — Size unitário cl (centilitro, 1 cl = 10 ml). Cerveza/vino
+  // spain tipicamente "33 cl" / "75 cl" / "1,5 l". Multi-pack cl também:
+  // "12 x 33 cl" cai no multiMatch acima (l|ml|kg|g|gr) e não pega cl —
+  // adicionado abaixo via regex dedicado.
+  const multiClMatch = s.match(
+    /(?:pack\s*)?(\d+)\s*(?:x|×)\s*(\d+(?:[.,]\d+)?)\s*cl\b/i,
+  );
+  if (multiClMatch) {
+    const pack = parseInt(multiClMatch[1], 10);
+    const v = parseFloat(multiClMatch[2].replace(',', '.'));
+    if (Number.isFinite(pack) && pack > 0 && Number.isFinite(v) && v > 0) {
+      return { value: Math.round(v * 10), unit: 'ml', pack };
+    }
+  }
+  const clMatch = s.match(/(\d+(?:[.,]\d+)?)\s*cl\b/);
+  if (clMatch) {
+    const v = parseFloat(clMatch[1].replace(',', '.'));
+    if (Number.isFinite(v) && v > 0) {
+      return { value: Math.round(v * 10), unit: 'ml', pack: packOnly ?? 1 };
     }
   }
 
