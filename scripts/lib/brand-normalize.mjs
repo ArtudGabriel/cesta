@@ -325,19 +325,22 @@ export function sizeMatchEff(a, b) {
   const sb = effectiveSize(b.name, b.packageSize, b.packageUnit);
   if (!sa || !sb) return false;
   if (sa.unit !== sb.unit) return false;
-  // Caso canônico: mesmo value + pack.
-  if (sa.value === sb.value && sa.pack === sb.pack) return true;
-  // Sprint 248c (Boss 2026-11-28 bug #11): lado sem count (pack=1) pode
-  // ser um multipack cujo DB guarda volume total (ex.: Mercadona
-  // "Refresco Coca-Cola zero" pkg=3.96L = 12×330ml). Casa quando o lado
-  // pack=1 representa exatamente value*pack do lado multi-pack.
+  // Sprint 255 (ADR 0058) pack-strict: match canônico APENAS quando
+  // `value` e `pack` são explícitos e iguais nos dois lados. Pack casa
+  // só com pack mesma contagem + unit size. Unidade casa com unidade.
   //
-  // Escopo estrito: UMA das pontas precisa ter pack=1 (não permite
-  // "2×500g" casar com "4×250g" — count conhecido em ambos lados exige
-  // igualdade literal pra evitar falso positivo).
-  if (sa.pack === 1 && sb.pack > 1 && sa.value === sb.value * sb.pack) return true;
-  if (sb.pack === 1 && sa.pack > 1 && sb.value === sa.value * sa.pack) return true;
-  return false;
+  // Removida (S248c ADR 0051) a inferência via `multipackEq = volume ÷
+  // packSize` quando um lado tem pack=1 e outro tem pack>1. Essa
+  // simetria derrubava precisão na família Coca-Cola / cerveja / água:
+  // lata avulsa 330ml e pack 12×330ml acabavam equivalentes pelo
+  // "volume total igual a múltiplo". Boss relink S252 (2026-11-30
+  // PITR 14:38:55Z) desfez 13 pares pack×unidade (regra user: lata
+  // avulsa nunca casa com pack). Pack-strict impede religação no
+  // próximo run.
+  //
+  // Multipack × multipack continua permitido quando `packCount` e
+  // `packageSize` explícitos nos dois lados (igualdade literal exigida).
+  return sa.value === sb.value && sa.pack === sb.pack;
 }
 
 // ────────────────────────────────────────────────────────────
