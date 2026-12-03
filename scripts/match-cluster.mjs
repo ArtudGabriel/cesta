@@ -81,6 +81,9 @@ function parseArgs() {
     tokenMin: getFlag('token-min', 0.6),
     limit: Math.round(getFlag('limit', 500)),
     sample: Math.round(getFlag('sample', 30)),
+    // Sprint 259b: debug funil: dump brand/size/variant/Jaccard rejeições
+    // (10 amostras cada) + tokens normalizados dos dois lados em cada par.
+    debugFunnel: args.includes('--debug-funnel'),
   };
 }
 
@@ -147,6 +150,27 @@ function tokenJaccard(a, b) {
   for (const t of ta) if (tb.has(t)) inter += 1;
   const union = ta.size + tb.size - inter;
   return union > 0 ? inter / union : 0;
+}
+
+/**
+ * Sprint 259b (ADR 0062): containment pra pares assimétricos. Quando o
+ * lado menor tem só 1 token discriminante E esse token está contido no
+ * lado maior, considera match. Protege contra nomes como:
+ *   A "Aperitivo de patata sabor original Pringles" → norm "patata original"
+ *   B "Pringles original 165 g"                     → norm "original"
+ * onde Jaccard 1/2=0.5 < 0.6 mas é claramente o mesmo SKU. VARIANT_TOKENS
+ * extras (tableta, wafer, stick, rollon, champu, mascarilla) já rejeitam
+ * pares diferentes ANTES do Jaccard, então containment fica seguro aqui.
+ */
+function tokenContainment(a, b) {
+  const ta = new Set((a ?? '').split(/\s+/).filter(Boolean));
+  const tb = new Set((b ?? '').split(/\s+/).filter(Boolean));
+  if (ta.size === 0 || tb.size === 0) return false;
+  const smaller = ta.size <= tb.size ? ta : tb;
+  const bigger = ta.size <= tb.size ? tb : ta;
+  if (smaller.size !== 1) return false;
+  for (const t of smaller) if (!bigger.has(t)) return false;
+  return true;
 }
 
 // ────────────────────────────────────────────────────────────
@@ -279,7 +303,7 @@ async function printBaselineBySuper(prisma, hasSoftDelete) {
 }
 
 async function main() {
-  const { apply, lowSim, tokenMin, limit, sample } = parseArgs();
+  const { apply, lowSim, tokenMin, limit, sample, debugFunnel } = parseArgs();
   process.env.DATABASE_URL = loadDatabaseUrl();
   const prisma = new PrismaClient();
 
@@ -315,36 +339,89 @@ async function main() {
     // colapsa separadores + remove diacríticos antes do compare.
     console.log('[2/6] JS brand filter (dicionário extractBrand pra NULLs · normalize separador)...');
     const brandPairs = [];
+    const brandRejected = [];
     for (const p of rawPairs) {
       const ba = p.a_brand ?? extractBrand(p.a_name);
       const bb = p.b_brand ?? extractBrand(p.b_name);
-      if (!ba || !bb) continue;
+      if (!ba || !bb) {
+        if (debugFunnel && brandRejected.length < 10) {
+          brandRejected.push({ reason: !ba && !bb ? 'both-null' : !ba ? 'a-null' : 'b-null', p, ba, bb });
+        }
+        continue;
+      }
       const na = normalizeBrandForMatch(ba);
       const nb = normalizeBrandForMatch(bb);
-      if (!na || !nb || na !== nb) continue;
+      if (!na || !nb || na !== nb) {
+        if (debugFunnel && brandRejected.length < 10) {
+          brandRejected.push({ reason: 'norm-diff', p, ba, bb, na, nb });
+        }
+        continue;
+      }
       brandPairs.push({ ...p, a_brand_eff: ba, b_brand_eff: bb });
     }
     console.log(`Brand match: ${brandPairs.length}`);
+    if (debugFunnel) {
+      console.log('\n[DEBUG] Brand rejections (10 amostras):');
+      for (const r of brandRejected) {
+        console.log(
+          `  ${r.reason} · "${r.p.a_name}" [brand=${r.ba ?? '∅'}|norm=${r.na ?? '∅'}]`,
+        );
+        console.log(
+          `     → "${r.p.b_name}" [brand=${r.bb ?? '∅'}|norm=${r.nb ?? '∅'}]`,
+        );
+      }
+    }
 
     // Fase 3: size strict (parseSize S234 expanded + packageSize fallback).
     console.log('[3/6] JS size strict (parseSize/sizeMatchEff S234)...');
-    const sizePairs = brandPairs.filter((p) =>
-      sizeMatchEff(
+    const sizePairs = [];
+    const sizeRejected = [];
+    for (const p of brandPairs) {
+      const ok = sizeMatchEff(
         { name: p.a_name, packageSize: p.a_package_size, packageUnit: p.a_package_unit },
         { name: p.b_name, packageSize: p.b_package_size, packageUnit: p.b_package_unit },
-      ),
-    );
+      );
+      if (ok) sizePairs.push(p);
+      else if (debugFunnel && sizeRejected.length < 10) {
+        const sa = effectiveSize(p.a_name, p.a_package_size, p.a_package_unit);
+        const sb = effectiveSize(p.b_name, p.b_package_size, p.b_package_unit);
+        sizeRejected.push({ p, sa, sb });
+      }
+    }
     console.log(`Size match: ${sizePairs.length}`);
+    if (debugFunnel) {
+      console.log('\n[DEBUG] Size rejections (10 amostras):');
+      for (const r of sizeRejected) {
+        console.log(
+          `  "${r.p.a_name}" pkg=${r.p.a_package_size}/${r.p.a_package_unit} [${JSON.stringify(r.sa)}]`,
+        );
+        console.log(
+          `     → "${r.p.b_name}" pkg=${r.p.b_package_size}/${r.p.b_package_unit} [${JSON.stringify(r.sb)}]`,
+        );
+      }
+    }
 
     // Sprint 235 Fase 3.5: variant tokens strict (Zero vs Original · Horno
     // vs regular · Golden vs classic).
     console.log('[3.5/6] JS variant tokens strict (extractVariants/variantMatch S235)...');
-    const variantPairs = sizePairs.filter((p) => {
+    const variantPairs = [];
+    const variantRejected = [];
+    for (const p of sizePairs) {
       const va = extractVariants(p.a_name);
       const vb = extractVariants(p.b_name);
-      return variantMatch(va, vb);
-    });
+      if (variantMatch(va, vb)) variantPairs.push(p);
+      else if (debugFunnel && variantRejected.length < 10) {
+        variantRejected.push({ p, va, vb });
+      }
+    }
     console.log(`Variant match: ${variantPairs.length}`);
+    if (debugFunnel) {
+      console.log('\n[DEBUG] Variant rejections (10 amostras):');
+      for (const r of variantRejected) {
+        console.log(`  "${r.p.a_name}" variants=${JSON.stringify(r.va)}`);
+        console.log(`     → "${r.p.b_name}" variants=${JSON.stringify(r.vb)}`);
+      }
+    }
 
     if (process.env.DEBUG_SIZE && brandPairs.length > 0 && sizePairs.length < 20) {
       console.log('\nDEBUG_SIZE sample brandPairs rejected por size:');
@@ -378,15 +455,34 @@ async function main() {
     // discriminantes) continua falhando como antes (comportamento
     // conservador).
     console.log('[4/6] JS token Jaccard (normalizeNameForMatch · Jaccard >= tokenMin · S248c: ambos vazios = 1.0)...');
-    const tokenPairs = variantPairs
-      .map((p) => {
-        const na = normalizeNameForMatch(p.a_name, p.a_brand_eff);
-        const nb = normalizeNameForMatch(p.b_name, p.b_brand_eff);
-        const jacc = na === '' && nb === '' ? 1.0 : tokenJaccard(na, nb);
-        return { ...p, a_norm: na, b_norm: nb, token_jacc: jacc };
-      })
-      .filter((p) => p.token_jacc >= tokenMin);
+    const allTokenScored = variantPairs.map((p) => {
+      const na = normalizeNameForMatch(p.a_name, p.a_brand_eff);
+      const nb = normalizeNameForMatch(p.b_name, p.b_brand_eff);
+      // S248c: ambos vazios == mesmo produto só com brand+size+variant.
+      // S259b: containment 1-token assimétrico quando lado pequeno ⊆ grande.
+      const jacc = na === '' && nb === '' ? 1.0 : tokenJaccard(na, nb);
+      const contained = tokenContainment(na, nb);
+      return { ...p, a_norm: na, b_norm: nb, token_jacc: jacc, contained };
+    });
+    const tokenPairs = allTokenScored.filter(
+      (p) => p.token_jacc >= tokenMin || p.contained,
+    );
     console.log(`Token Jaccard >= ${tokenMin}: ${tokenPairs.length}`);
+    if (debugFunnel) {
+      // Sprint 259b: dumpa TODOS que caíram no Jaccard (não só 10) — foi
+      // esta fase que zerou S259 dry-run prod (brand 368 → size 34 →
+      // variant 27 → jacc 0).
+      const rejected = allTokenScored.filter((p) => p.token_jacc < tokenMin);
+      console.log(`\n[DEBUG] Jaccard rejections (todos ${rejected.length}):`);
+      for (const r of rejected) {
+        console.log(
+          `  jacc=${r.token_jacc.toFixed(2)} · "${r.a_name}" [${r.a_brand_eff}] → norm="${r.a_norm}"`,
+        );
+        console.log(
+          `              "${r.b_name}" [${r.b_brand_eff}] → norm="${r.b_norm}"`,
+        );
+      }
+    }
 
     // Fase 5: union-find cluster.
     console.log('[5/6] Union-find cluster + eleição canonical...');
