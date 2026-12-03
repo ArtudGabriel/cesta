@@ -393,6 +393,14 @@ export const VARIANT_TOKENS = [
   // kids). Caso prod Boss 2026-11-27: Nivea Black and White Invisible MEN
   // 200ml vs MUJER 200ml — nome quase igual, variante só no público.
   'men', 'hombre', 'mujer', 'women', 'kids', 'infantil', 'bebe',
+  // Sprint 259b (ADR 0062): descoberta dry-run Boss S259 — 27 pares
+  // caíram no Jaccard. Casos legit-differente (Milka barra vs galleta,
+  // Nivea roll-on vs stick, Pantene champú vs mascarilla) precisam ser
+  // rejeitados ANTES do Jaccard pra não forçar threshold baixo e gerar
+  // falsos positivos. Adiciona formato/forma farmacêutica:
+  'tableta', 'galleta', 'wafer', 'chocobom',
+  'stick', 'rollon', 'roll on', 'spray', 'aerosol',
+  'champu', 'mascarilla', 'acondicionador', 'gel',
 ];
 
 // Pre-build regex pra cada token (word boundary · multi-word apóia · hyphen flex).
@@ -459,6 +467,18 @@ const GENERIC_WORDS = [
   'el',
   'los',
   'las',
+  // Sprint 259b (ADR 0062): fillers descriptivos sem valor discriminante
+  // aparecem em um adapter mas não no outro. Remover do token set evita
+  // Jaccard assimétrico que rejeita MESMO produto. Casos reais prod:
+  //   DIA "Aperitivo de patata sabor original Pringles" vs
+  //   Mercadona "Pringles original 165g" — mesmo SKU Pringles Original.
+  'aperitivo', 'snack', 'sabor',
+  // Hero Solo linha infantil: "papilla" e "puré" são sinônimos no
+  // marketing dessa marca (um adapter escolhe um, outro o outro pro
+  // mesmo SKU). Ambos removidos pra permitir Jaccard sobre o resto
+  // (ingrediente + idade). Variant tokens separados (ex: idade/cereal)
+  // mantêm discriminação quando produtos são diferentes.
+  'papilla', 'pure', 'puré',
 ];
 
 /**

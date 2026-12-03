@@ -45,6 +45,17 @@ function tokenJaccard(a, b) {
   return union > 0 ? inter / union : 0;
 }
 
+function tokenContainment(a, b) {
+  const ta = new Set((a ?? '').split(/\s+/).filter(Boolean));
+  const tb = new Set((b ?? '').split(/\s+/).filter(Boolean));
+  if (ta.size === 0 || tb.size === 0) return false;
+  const smaller = ta.size <= tb.size ? ta : tb;
+  const bigger = ta.size <= tb.size ? tb : ta;
+  if (smaller.size !== 1) return false;
+  for (const t of smaller) if (!bigger.has(t)) return false;
+  return true;
+}
+
 /**
  * Pipeline completo cross-mercado (espelha match-cluster.mjs pipeline).
  * Retorna true quando os dois produtos casariam no script real.
@@ -63,7 +74,9 @@ function pipelineMatches(a, b, { tokenMin = 0.6 } = {}) {
   const na = normalizeNameForMatch(a.name, ba);
   const nb = normalizeNameForMatch(b.name, bb);
   const jacc = na === '' && nb === '' ? 1.0 : tokenJaccard(na, nb);
-  return jacc >= tokenMin;
+  if (jacc >= tokenMin) return true;
+  // S259b: containment 1-token assimétrico.
+  return tokenContainment(na, nb);
 }
 
 console.log('S259 pipeline marca nacional casa cross-super');
@@ -125,6 +138,60 @@ test('Puleva Omega 3 1L — Mercadona × LIDL', () => {
     pipelineMatches(
       { name: 'Puleva omega 3 1L', brand: 'Puleva', packageSize: 1, packageUnit: 'LITER' },
       { name: 'PULEVA OMEGA 3 1 L', brand: 'Puleva', packageSize: 1, packageUnit: 'LITER' },
+    ),
+  );
+});
+
+// Sprint 259b (ADR 0062) · fixtures reais do dry-run prod Boss S259.
+// 27 pares caíram no Jaccard; S259b inclui GENERIC_WORDS extras (aperitivo,
+// snack, sabor, papilla, pure) + VARIANT_TOKENS extras (tableta, galleta,
+// wafer, stick, rollon, champu, mascarilla etc). Cada fixture abaixo é
+// um caso real que PASSA pós-fix OU continua rejeitado conforme semântica.
+
+test('S259b real: Pringles original 165g — DIA × Mercadona (nomes assimétricos)', () => {
+  assert.ok(
+    pipelineMatches(
+      { name: 'Aperitivo de patata sabor original Pringles', brand: 'Pringles', packageSize: 165, packageUnit: 'GRAM' },
+      { name: 'Pringles original 165 g', brand: 'Pringles', packageSize: 165, packageUnit: 'GRAM' },
+    ),
+  );
+});
+
+test('S259b real: Milka barra vs galleta — variants distinguem (NÃO casa)', () => {
+  assert.equal(
+    pipelineMatches(
+      { name: 'Chocolate con leche Milka', brand: 'Milka', packageSize: 100, packageUnit: 'GRAM' },
+      { name: 'Galletas choco wafer chocolate con leche Milka 100 g', brand: 'Milka', packageSize: 100, packageUnit: 'GRAM' },
+    ),
+    false,
+  );
+});
+
+test('S259b real: Nivea desodorante stick vs roll-on — variants distinguem (NÃO casa)', () => {
+  assert.equal(
+    pipelineMatches(
+      { name: 'Desodorante roll-on Invisible Black & White Nivea', brand: 'Nivea', packageSize: 50, packageUnit: 'MILLILITER' },
+      { name: 'Desodorante stick black&white invisible Nivea 50 ml', brand: 'Nivea', packageSize: 50, packageUnit: 'MILLILITER' },
+    ),
+    false,
+  );
+});
+
+test('S259b real: Pantene champú vs mascarilla — variants distinguem (NÃO casa)', () => {
+  assert.equal(
+    pipelineMatches(
+      { name: 'Champú Repara & Protege Pantene', brand: 'Pantene', packageSize: 300, packageUnit: 'MILLILITER' },
+      { name: 'Mascarilla protector de keratina repara y protege Pantene 300 ml', brand: 'Pantene', packageSize: 300, packageUnit: 'MILLILITER' },
+    ),
+    false,
+  );
+});
+
+test('S259b real: Hero papilla×puré arroz pollo — sinônimos removidos casam', () => {
+  assert.ok(
+    pipelineMatches(
+      { name: 'Papilla arroz con pollo Hero Solo', brand: 'Hero', packageSize: 235, packageUnit: 'GRAM' },
+      { name: 'Puré de arroz con pollo Hero Solo 235 g', brand: 'Hero', packageSize: 235, packageUnit: 'GRAM' },
     ),
   );
 });
