@@ -1,34 +1,51 @@
 #!/usr/bin/env node
 /* eslint-disable no-console */
 /**
- * Sprint 261 (ADR 0067) — Eroski sourceImageUrl deterministic populate.
+ * Sprint 263b — Eroski sourceImageUrl via sitemap + data-metrics scrape.
  *
- * Adapter Eroski (cesta-api/src/modules/catalog-sync/adapters/eroski.adapter.ts
- * linha 331) constrói `imageUrl = ${ROOT}/images/${externalId}.jpg` sempre.
- * Produtos Eroski criados pré-S224 (ou syncs que falharam) ficaram com
- * `sourceImageUrl=NULL` no DB · audit S261 mostra 745/746 Eroski sem
- * sinal.
+ * Contexto: S261 (ADR 0067) landed um skeleton deterministic baseado em
+ * `ProductPrice.external_id` (S252 ADR 0056). Em prod 2026-12-03 audit
+ * mostra 746/746 Eroski sem external_id em product_prices · deterministic
+ * path não cobre nenhum. S263b substitui o skeleton por scrape live do
+ * sitemap + extração de data-metrics (adapter pattern S124 ADR 0029) +
+ * match por normalizedName · depois constrói URL deterministic
+ * `${ROOT}/images/${item_id}.jpg` conforme adapter.
  *
- * Esse script reconstrói sourceImageUrl pros produtos Eroski
- * canonicais ativos sem sourceImageUrl, usando o mesmo pattern do
- * adapter. Depois o backfill queue (BackfillImagesService.scanAndBackfill)
- * baixa cada URL · faz upload R2 · atualiza Product.imageUrl.
+ * Pattern Eroski:
+ *   1. GET sitemap.xml via bareFetch (UA + Accept apenas) · CDN Eroski
+ *      filtra XHR-like headers em IPs datacenter.
+ *   2. Filter leaves `>= MIN_CATEGORY_SEGMENTS` depth (adapter default 3).
+ *   3. Sample N leaves (flag --sample=N · default 20 pra validar extractor).
+ *   4. politeFetch HTML de cada categoria (1-3s jitter · UA rotation) ·
+ *      extrai tiles via `.product-title-link[data-metrics]` → `{externalId, name}`.
+ *   5. Match normalizeNameLight(tile.name) contra `Product.normalizedName`
+ *      dos produtos Eroski candidatos (sem sourceImageUrl + sem imageUrl +
+ *      canonicalProductId NULL).
+ *   6. Constrói `imageUrl = ${ROOT}/images/${externalId}.jpg`.
+ *   7. Dry-run imprime sample 20 matches · --apply grava sourceImageUrl.
  *
  * Boss guards:
- *   - Migration ADITIVA (apenas UPDATE em coluna existente).
- *   - PITR Neon antes --apply.
- *   - Dry-run default · amostra 20 nomes.
+ *   - Migration ADITIVA (apenas UPDATE sourceImageUrl non-null).
+ *   - Dry-run default · --apply opt-in.
+ *   - Polite fetch jitter 1000-3000ms (mesmo do adapter · evita banir IP).
+ *   - PITR Neon timestamp impresso no --apply.
  *   - Idempotente: só preenche WHERE source_image_url IS NULL.
  *
  * Uso:
- *   node scripts/populate-source-image-url-eroski.mjs           # dry-run
- *   node scripts/populate-source-image-url-eroski.mjs --apply   # grava
+ *   node scripts/populate-source-image-url-eroski.mjs             # dry 20 cats
+ *   node scripts/populate-source-image-url-eroski.mjs --sample=50
+ *   node scripts/populate-source-image-url-eroski.mjs --sample=300 --apply
  */
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
+import {
+  extractTilesFromHtml,
+  buildEroskiImageUrl,
+  normalizeNameLight,
+} from './lib/eroski-image-extractor.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const require_ = createRequire(
@@ -37,14 +54,11 @@ const require_ = createRequire(
 const { PrismaClient } = require_('@prisma/client');
 
 const EROSKI_ROOT = 'https://supermercado.eroski.es';
-
-export function buildEroskiImageUrl(externalId) {
-  if (!externalId || typeof externalId !== 'string') return null;
-  const trimmed = externalId.trim();
-  if (trimmed.length === 0) return null;
-  // adapter grava externalId cru (ex: "12345678"). URL = ROOT/images/{id}.jpg.
-  return `${EROSKI_ROOT}/images/${encodeURIComponent(trimmed)}.jpg`;
-}
+const SITEMAP_URL = `${EROSKI_ROOT}/sitemap.xml`;
+const CATEGORY_PATH_PREFIX = '/es/supermercado/';
+const MIN_CATEGORY_SEGMENTS = 3;
+const UA =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
 function loadDatabaseUrl() {
   if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
@@ -57,12 +71,74 @@ function loadDatabaseUrl() {
 
 function parseArgs() {
   const args = process.argv.slice(2);
+  const getInt = (name, def) => {
+    const prefix = `--${name}=`;
+    const found = args.find((a) => a.startsWith(prefix));
+    if (!found) return def;
+    const n = Number.parseInt(found.slice(prefix.length), 10);
+    return Number.isFinite(n) && n > 0 ? n : def;
+  };
   return {
     apply: args.includes('--apply'),
-    sample: args.includes('--sample=')
-      ? Number(args.find((a) => a.startsWith('--sample=')).slice(9))
-      : 20,
+    sample: getInt('sample', 20),
   };
+}
+
+async function bareFetch(url, accept) {
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': UA,
+      Accept: accept,
+      'Accept-Language': 'es-ES,es;q=0.9',
+    },
+  });
+  if (!res.ok) {
+    console.log(`   [bareFetch ${res.status}] ${url}`);
+    return null;
+  }
+  return res.text();
+}
+
+async function politeFetch(url) {
+  const jitter = 1000 + Math.floor(Math.random() * 2000);
+  await new Promise((r) => setTimeout(r, jitter));
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': UA,
+      Accept: 'text/html,application/xhtml+xml',
+      'Accept-Language': 'es-ES,es;q=0.9',
+      Referer: EROSKI_ROOT + '/',
+    },
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.text();
+}
+
+async function fetchSitemapCategories(limit) {
+  console.log(`\n[1/4] GET ${SITEMAP_URL} ...`);
+  let xml = await bareFetch(SITEMAP_URL, 'application/xml, text/xml');
+  if (!xml || !xml.includes('<loc>')) {
+    console.log('   sitemap.xml inválido · tentando robots.txt fallback');
+    const robots = await bareFetch(`${EROSKI_ROOT}/robots.txt`, 'text/plain');
+    if (robots) {
+      const m = robots.match(/^Sitemap:\s*(\S+)/im);
+      if (m && m[1] !== SITEMAP_URL) {
+        console.log(`   fallback sitemap: ${m[1]}`);
+        xml = await bareFetch(m[1], 'application/xml, text/xml');
+      }
+    }
+  }
+  if (!xml) throw new Error('Eroski sitemap null após fallback');
+  const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+  console.log(`   total <loc>: ${locs.length}`);
+  const leaves = locs.filter((u) => {
+    if (!u.includes(CATEGORY_PATH_PREFIX)) return false;
+    const tail = u.split(CATEGORY_PATH_PREFIX)[1] || '';
+    const segments = tail.split('/').filter(Boolean);
+    return segments.length >= MIN_CATEGORY_SEGMENTS;
+  });
+  console.log(`   leaves depth >=${MIN_CATEGORY_SEGMENTS}: ${leaves.length}`);
+  return leaves.slice(0, limit);
 }
 
 async function main() {
@@ -72,60 +148,100 @@ async function main() {
 
   try {
     console.log('='.repeat(72));
-    console.log('Sprint 261 (ADR 0067) — populate sourceImageUrl Eroski deterministic');
+    console.log('Sprint 263b — populate sourceImageUrl Eroski via sitemap + data-metrics');
     console.log('='.repeat(72));
-    console.log(`Mode: ${apply ? 'APPLY' : 'DRY-RUN'}`);
-
+    console.log(`Mode: ${apply ? 'APPLY' : 'DRY-RUN'}  ·  Sample categorias: ${sample}`);
     if (apply) {
       const nowUtc = new Date().toISOString();
       console.log('\n⚠️  Boss guard: snapshot Neon ANTES de continuar.');
       console.log(`   PITR timestamp (cole no PR): ${nowUtc}`);
-      console.log(`   Rollback SQL: UPDATE products SET source_image_url = NULL`);
-      console.log(`     WHERE source_image_url LIKE 'https://supermercado.eroski.es/%'`);
-      console.log(`       AND image_url IS NULL AND updated_at > '${nowUtc}';`);
+      console.log(
+        `   Rollback SQL: UPDATE products SET source_image_url = NULL`,
+      );
+      console.log(
+        `     WHERE source_image_url LIKE 'https://supermercado.eroski.es/images/%'`,
+      );
+      console.log(
+        `       AND image_url IS NULL AND updated_at > '${nowUtc}';`,
+      );
     }
 
-    // Candidates: produtos canonicais ativos Eroski sem sourceImageUrl ·
-    // externalId vem de ProductPrice.external_id (S252 ADR 0056).
+    console.log(
+      '\n[2/4] Fetch Eroski candidates (sem sourceImageUrl + sem imageUrl)...',
+    );
     const rows = await prisma.$queryRawUnsafe(`
-      SELECT p.id, p.name, pp.external_id, p.source_image_url
+      SELECT p.id, p.name, p.normalized_name
       FROM products p
       JOIN product_prices pp ON pp.product_id = p.id
         AND pp.is_available = true AND pp.deleted_at IS NULL
-      JOIN supermarkets s ON s.id = pp.supermarket_id
-        AND s.slug = 'eroski'
+      JOIN supermarkets s ON s.id = pp.supermarket_id AND s.slug = 'eroski'
       WHERE p.deleted_at IS NULL
         AND p.canonical_product_id IS NULL
         AND p.source_image_url IS NULL
         AND p.image_url IS NULL
-        AND pp.external_id IS NOT NULL
-      ORDER BY p.created_at ASC
+      GROUP BY p.id, p.name, p.normalized_name
     `);
+    console.log(`   Eroski dead candidates: ${rows.length}`);
 
-    console.log(`\nCandidatos Eroski sem sourceImageUrl + externalId: ${rows.length}`);
-
-    const toUpdate = [];
+    const byNorm = new Map();
     for (const r of rows) {
-      const url = buildEroskiImageUrl(r.external_id);
-      if (!url) continue;
-      toUpdate.push({ id: r.id, name: r.name, externalId: r.external_id, url });
-    }
-    console.log(`URLs construídas (externalId válido): ${toUpdate.length}`);
-
-    if (toUpdate.length === 0) {
-      console.log('\n⚠️  Nenhum candidato Eroski com externalId (ProductPrice.external_id).');
-      console.log('   Depende: re-sync adapter Eroski prod (S252 ADR 0056 persiste');
-      console.log('   external_id em product_prices). Boss triggera syncManualAll após merge.');
-      console.log('   Script fica pronto pra ser rodado pós re-sync.');
+      const key = normalizeNameLight(r.normalized_name ?? r.name);
+      if (!key) continue;
+      if (!byNorm.has(key)) byNorm.set(key, []);
+      byNorm.get(key).push(r);
     }
 
-    const sampleCount = Math.min(sample, toUpdate.length);
-    console.log(`\nSample ${sampleCount}/${toUpdate.length} (QA verifica pattern):`);
+    const categories = await fetchSitemapCategories(sample);
+    console.log(`   amostra categorias usadas: ${categories.length}`);
+
+    console.log('\n[3/4] Scrape categorias + extract tiles + match DB...');
+    const matched = [];
+    const mismatched = [];
+    let totalTiles = 0;
+    let fetchFail = 0;
+    for (const catUrl of categories) {
+      let html;
+      try {
+        html = await politeFetch(catUrl);
+      } catch (e) {
+        fetchFail += 1;
+        console.log(`   [skip] ${catUrl} — ${e.message}`);
+        continue;
+      }
+      const tiles = extractTilesFromHtml(html);
+      totalTiles += tiles.length;
+      for (const tile of tiles) {
+        const url = buildEroskiImageUrl(tile.externalId);
+        if (!url) continue;
+        const key = normalizeNameLight(tile.name);
+        const dbList = byNorm.get(key);
+        if (!dbList || dbList.length === 0) {
+          mismatched.push({ tileName: tile.name, url });
+          continue;
+        }
+        for (const p of dbList) {
+          matched.push({
+            id: p.id,
+            dbName: p.name,
+            tileName: tile.name,
+            externalId: tile.externalId,
+            url,
+          });
+        }
+      }
+    }
+    console.log(`   tiles extracted: ${totalTiles}`);
+    console.log(`   fetch fail: ${fetchFail}/${categories.length}`);
+    console.log(`   matched DB: ${matched.length}`);
+    console.log(`   unmatched tiles: ${mismatched.length}`);
+
+    const sampleShow = Math.min(20, matched.length);
+    console.log(`\nSample ${sampleShow}/${matched.length} matched (QA verifica URL):`);
     console.log('-'.repeat(72));
-    for (const t of toUpdate.slice(0, sampleCount)) {
-      console.log(`  "${t.name}"`);
-      console.log(`     externalId=${t.externalId}`);
-      console.log(`     url=${t.url}`);
+    for (const m of matched.slice(0, sampleShow)) {
+      console.log(`  DB name:  "${m.dbName}"`);
+      console.log(`  Tile:     "${m.tileName}" (externalId=${m.externalId})`);
+      console.log(`  Image:    ${m.url}`);
     }
 
     if (!apply) {
@@ -133,17 +249,20 @@ async function main() {
       return;
     }
 
-    console.log('\n[APPLY] UPDATE Product.sourceImageUrl por id...');
+    console.log('\n[4/4] UPDATE Product.sourceImageUrl...');
     let updated = 0;
-    for (const t of toUpdate) {
+    const seenIds = new Set();
+    for (const m of matched) {
+      if (seenIds.has(m.id)) continue;
+      seenIds.add(m.id);
       await prisma.product.update({
-        where: { id: t.id },
-        data: { sourceImageUrl: t.url },
+        where: { id: m.id },
+        data: { sourceImageUrl: m.url },
       });
       updated += 1;
     }
     console.log(`\n✅ ${updated} produtos Eroski atualizados com sourceImageUrl.`);
-    console.log('Depois: rode BackfillImagesService.scanAndBackfill(limit) pra baixar+R2 upload.');
+    console.log('Depois: Dev triggera workflow backfill-images.yml pra baixar+R2 upload.');
   } finally {
     await prisma.$disconnect();
   }
