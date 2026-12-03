@@ -13,20 +13,28 @@ import type { Product } from "../types/catalog.types";
  * usado em cards de listagem. Mostra brand + supermercado + preço do
  * membro OUTRO do grupo equivalente mais barato que este produto.
  *
+ * Sprint 253: dois ramos de copy conforme comparação atual vs. cheapest
+ * outro membro (`product.cheapestPrice` vs `cheapestEquivalent.price`).
+ *   - atual MAIS CARO (cheaper outro existe): copy âmbar + link (ramo
+ *     histórico S248a).
+ *   - atual MAIS BARATO OU IGUAL: copy verde celebratória sem link
+ *     (`data-state="cheapest"`); usuário já está no melhor preço do grupo.
+ *
  * Render rules:
  *   - `equivalentGroupId == null` OR `equivalentCount <= 1` → não renderiza.
  *     Produto sem grupo (ou grupo de 1) não tem equivalente comparável.
  *   - `cheapestEquivalent == null` → não renderiza (grupo existe mas backend
  *     não achou membro outro ativo; defensivo, não deveria ocorrer na prática).
- *   - Caso contrário: card com link pro produto equivalente.
+ *   - `product.cheapestPrice == null` → ramo "cheaper existe" (sem preço atual
+ *     comparável, backend ainda aponta um outro preço; mantém UX anterior).
  *
  * GDPR: nome do produto e preço são públicos (zero PII) · `data-sentry-unmask`
  * aplicado pros replays telemetria capturarem contexto do UI sem redigir.
  *
- * Tokens design system (cesta-identidade-visual.md §3.2 · Âmbar #F59E0B
- * "alertas de preço, urgência moderada, destaque"): `bg-amber/15` como fundo
- * leve, `text-amber` nos acentos (icon + título), `text-ink` no corpo.
- * Nunca Tailwind amber-N (regra memory feedback-code-review-4-mds).
+ * Tokens design system (cesta-identidade-visual.md §3.2):
+ *   - Âmbar #F59E0B "alertas de preço, urgência moderada": ramo cheaper.
+ *   - Verde Cesta "sucesso, economia": ramo already-cheapest (S253).
+ * Nunca Tailwind amber-N / green-N (regra memory feedback-code-review-4-mds).
  */
 export function EquivalentBlock({ product }: { product: Product }) {
   const t = useTranslations("product");
@@ -35,8 +43,34 @@ export function EquivalentBlock({ product }: { product: Product }) {
   const cheapest = product.cheapestEquivalent;
   if (!cheapest) return null;
 
-  const priceStr = formatPrice(cheapest.price);
   const otherCount = Math.max(0, product.equivalentCount - 1);
+  const currentPrice = product.cheapestPrice;
+  const isAlreadyCheapest =
+    currentPrice != null && currentPrice <= cheapest.price;
+
+  if (isAlreadyCheapest) {
+    return (
+      <section
+        className="mt-4 rounded-card bg-cesta-green/15 p-4 shadow-card"
+        data-sentry-unmask
+        data-testid="equivalent-block"
+        data-count={product.equivalentCount}
+        data-state="cheapest"
+      >
+        <header className="mb-2 flex items-center gap-2 text-cesta-green">
+          <Shuffle className="h-4 w-4" aria-hidden />
+          <h3 className="font-display text-sm font-bold uppercase tracking-wide">
+            {t("equivalentBlockAlreadyCheapestTitle")}
+          </h3>
+        </header>
+        <p className="text-sm text-ink">
+          {t("equivalentBlockAlreadyCheapestBody", { count: otherCount })}
+        </p>
+      </section>
+    );
+  }
+
+  const priceStr = formatPrice(cheapest.price);
 
   return (
     <section
@@ -44,6 +78,7 @@ export function EquivalentBlock({ product }: { product: Product }) {
       data-sentry-unmask
       data-testid="equivalent-block"
       data-count={product.equivalentCount}
+      data-state="cheaper-exists"
     >
       <header className="mb-3 flex items-center gap-2 text-amber">
         <Shuffle className="h-4 w-4" aria-hidden />

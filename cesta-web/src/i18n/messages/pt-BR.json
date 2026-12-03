@@ -598,6 +598,8 @@
     "equivalentBlockTitle": "Equivalente mais barato",
     "equivalentBlockUnknownBrand": "Marca própria",
     "equivalentBlockCountHint": "{count, plural, one {Tem +1 equivalente} other {Tem +# equivalentes}}",
+    "equivalentBlockAlreadyCheapestTitle": "Já é o mais barato",
+    "equivalentBlockAlreadyCheapestBody": "{count, plural, =0 {Este produto é o equivalente mais barato.} one {É o mais barato · 1 equivalente mais caro.} other {É o mais barato · # equivalentes mais caros.}}",
     "reviewsHeader": "Avaliações",
     "nutritionHeader": "Informação nutricional",
     "nutritionBasis": "Por 100g / 100ml",
