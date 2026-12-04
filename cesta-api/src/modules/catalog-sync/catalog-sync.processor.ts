@@ -37,16 +37,18 @@ export interface CatalogSyncJob {
 // (terça) · Mercadona/DIA/Eroski/LIDL/Aldi diários · Carrefour/Alcampo
 // RETIRED (S213 ADR 0025).
 
-// Sprint 119 follow-up: concurrency=3 permite adapters distintos rodarem em
-// paralelo (Mercadona + Carrefour + outro). Com concurrency=1 default, cada
-// deploy re-enfileira bootstrap-sync mercadona (S115: sem jobId) e Carrefour
-// ficava stuck atrás de N Mercadona runs de ~24min cada. Adapter cada tem
-// rate-limit interno (politeFetch jitter 1-7s), então paralelizar não causa
-// cross-contamination de HTTP contra um único mercado.
+// Sprint 271 (ADR 0082): concurrency 3 → 1. Render free tier 512Mi RAM
+// não suporta 2+ adapters paralelos (cada um carrega 3000+ raw products
+// na memória + Prisma pool + Node baseline ≈ 350Mi). 3× oomKilled em 3min
+// 2026-12-04 15:43-46Z confirmaram o teto. Cron schedule (@nestjs/schedule)
+// já stagger adapters em janelas noturnas distintas (03/04:30/05/06/07
+// CET), então concurrency=1 não introduz backlog: se dois jobs
+// coincidirem (bootstrap manual + cron catch-up), roda serial. Manual
+// trigger tem queue dedicada (CATALOG_SYNC_MANUAL, concurrency=2).
 // Sprint 257 (ADR 0059) — cron-only. CATALOG_SYNC roda só por
 // @nestjs/schedule ticks noturnos (03:00-07:00 CET). CATALOG_SYNC_MANUAL
 // (abaixo) é event-driven (admin trigger) e mantém withBandwidthOptions.
-@Processor(CATALOG_SYNC_QUEUE, withCronOnlyOptions({ concurrency: 3 }))
+@Processor(CATALOG_SYNC_QUEUE, withCronOnlyOptions({ concurrency: 1 }))
 export class CatalogSyncProcessor
   extends WorkerHost
   implements OnModuleInit
@@ -134,9 +136,11 @@ export class CatalogSyncProcessor
 }
 
 // Worker dedicado pra manual-sync: queue separada = zero contenção com
-// repeat crons. concurrency=2 permite dois triggers paralelos mas não
-// mais (adapter rate-limit interno + DB upsert).
-@Processor(CATALOG_SYNC_MANUAL_QUEUE, withBandwidthOptions({ concurrency: 2 }))
+// repeat crons. Sprint 271 (ADR 0082): concurrency 2 → 1 pelo mesmo motivo
+// do cron processor — 512Mi Render não suporta 2 adapters paralelos
+// (3000+ raw products cada). Manual trigger é raro (admin UI); serial
+// garante zero OOM via esse eixo.
+@Processor(CATALOG_SYNC_MANUAL_QUEUE, withBandwidthOptions({ concurrency: 1 }))
 export class CatalogSyncManualProcessor extends WorkerHost {
   private readonly logger = new Logger(CatalogSyncManualProcessor.name);
 

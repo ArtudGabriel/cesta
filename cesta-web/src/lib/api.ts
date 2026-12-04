@@ -135,20 +135,54 @@ export function shouldRetryOnNetworkError(
 // atômica por semântica de JS.
 let refreshPromise: Promise<string | null> | null = null;
 
+/**
+ * Sprint 271 (ADR 0083): refresh distingue 5xx (server indisponível,
+ * transiente — Render OOM/cold-start/503) de 4xx (sessão de fato inválida,
+ * cookie expirado ou revogado). Antes retornava null em qualquer !res.ok,
+ * o que fazia o interceptor limpar o access token e deslogar o user
+ * durante OOM loop (incidente 2026-12-04 15:43-46Z). Agora um 5xx lança
+ * um erro de servidor específico (UpstreamUnavailableError): o interceptor
+ * NÃO limpa o token — propaga o erro original pra ser re-tentado pela UI
+ * ou mostrado como banner "Servidor indisponível, tente de novo", e o
+ * user permanece logado quando a API voltar.
+ */
+export class UpstreamUnavailableError extends Error {
+  readonly statusCode: number;
+  constructor(statusCode: number) {
+    super(`Refresh indisponível (HTTP ${statusCode})`);
+    this.name = "UpstreamUnavailableError";
+    this.statusCode = statusCode;
+  }
+}
+
 async function performRefresh(): Promise<string | null> {
+  // Chamada crua (sem axios interceptor pra evitar loop infinito em 401).
+  // Sprint 243c (ADR 0045): same-origin via Next rewrite. Prefer baseURL
+  // absoluto (jsdom tests/node fetch requer); fallback pro path relativo
+  // puro em edge-cases (sem window, sem baseURL).
+  const base = api.defaults.baseURL ?? CLIENT_API_BASE_URL;
+  let res: Response;
   try {
-    // Chamada crua (sem axios interceptor pra evitar loop infinito em 401).
-    // Sprint 243c (ADR 0045): same-origin via Next rewrite. Prefer baseURL
-    // absoluto (jsdom tests/node fetch requer); fallback pro path relativo
-    // puro em edge-cases (sem window, sem baseURL).
-    const base = api.defaults.baseURL ?? CLIENT_API_BASE_URL;
-    const res = await fetch(`${base}/auth/refresh`, {
+    res = await fetch(`${base}/auth/refresh`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: "{}",
     });
-    if (!res.ok) return null;
+  } catch {
+    // Rede caiu (offline, DNS, TCP). Preserva sessão — ninguém deslogado
+    // por flap de rede. S271 (ADR 0083).
+    throw new UpstreamUnavailableError(0);
+  }
+  if (res.status >= 500 && res.status <= 599) {
+    // Servidor down (Render OOM, cold start, 503). Preserva sessão.
+    throw new UpstreamUnavailableError(res.status);
+  }
+  if (!res.ok) {
+    // 4xx = sessão inválida de verdade. Caller limpa token.
+    return null;
+  }
+  try {
     const json = (await res.json()) as {
       data: { tokens: { accessToken: string } };
     };
@@ -218,7 +252,17 @@ api.interceptors.response.use(
     if (canRetry) {
       // Singleflight: todas as 401 paralelas aguardam o mesmo refresh in-flight.
       // Falha única = todas falham; sucesso único = todas retomam com novo token.
-      const newToken = await refreshAccessToken();
+      // Sprint 271 (ADR 0083): UpstreamUnavailableError (5xx no /auth/refresh)
+      // NÃO limpa o access token — mantém sessão viva enquanto API volta.
+      let newToken: string | null;
+      try {
+        newToken = await refreshAccessToken();
+      } catch (refreshErr) {
+        if (refreshErr instanceof UpstreamUnavailableError) {
+          return Promise.reject(buildApiError(error));
+        }
+        throw refreshErr;
+      }
       if (!newToken) {
         setAccessToken(null);
         return Promise.reject(buildApiError(error));
