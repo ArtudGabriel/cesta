@@ -163,6 +163,15 @@ export class EroskiAdapter implements SupermarketAdapter {
     // datacenter (Render us-east). Usamos bareFetch bare-bones (UA + Accept)
     // pra mimetizar browser direto. Fallback: parse robots.txt Sitemap:
     // directive se sitemap.xml vazio/falhar.
+    //
+    // Sprint 268 (ADR 0079): post-S124 bareFetch stopped working — Eroski
+    // CDN agora retorna reCAPTCHA challenge HTML a QUALQUER requisição
+    // vinda de range datacenter Render (visto logs prod 2026-11-28 em
+    // diante · verified `<base href="google.com/recaptcha/challengepage">`).
+    // Residential IP ainda retorna XML válido 200. Adicionado fallback
+    // ScrapingBee (residential proxy) quando bareFetch + robots.txt
+    // fallback ambos falham. Scoped: só sitemap.xml (1 call/dia · ~30/mês
+    // dentro ScrapingBee free 1000/mês).
     let xml = await this.bareFetch(SITEMAP_URL, 'application/xml, text/xml');
     let source = SITEMAP_URL;
     if (!xml || !xml.includes('<loc>')) {
@@ -177,6 +186,16 @@ export class EroskiAdapter implements SupermarketAdapter {
           this.logger.log(`Eroski fallback sitemap: ${source}`);
           xml = await this.bareFetch(source, 'application/xml, text/xml');
         }
+      }
+    }
+    // Sprint 268: último recurso = ScrapingBee residential proxy. Só
+    // ativa se env `SCRAPINGBEE_API_KEY` presente + previous XML inválido.
+    if ((!xml || !xml.includes('<loc>')) && process.env.SCRAPINGBEE_API_KEY) {
+      this.logger.warn('Eroski: tentando ScrapingBee residential proxy (S268 ADR 0079)');
+      const bee = await this.scrapingBeeFetch(SITEMAP_URL);
+      if (bee && bee.includes('<loc>')) {
+        xml = bee;
+        source = `${SITEMAP_URL} (via ScrapingBee)`;
       }
     }
     if (!xml) {
@@ -200,6 +219,42 @@ export class EroskiAdapter implements SupermarketAdapter {
     });
     this.logger.log(`Eroski categorias folha (lvl>=${MIN_CATEGORY_SEGMENTS}): ${filtered.length}`);
     return filtered;
+  }
+
+  /**
+   * Sprint 268 (ADR 0079): residential proxy fallback via ScrapingBee.
+   * Chamado só quando bareFetch + robots.txt falharam (reCAPTCHA page).
+   * Free tier 1000 calls/mês · scoped sitemap-only = ~30/mês (daily cron)
+   * dentro cota sobrando (memory project-scrapingbee-api-available).
+   * Retorna null se env não configurada OU chamada falhar (cota, 500, etc).
+   */
+  private async scrapingBeeFetch(url: string): Promise<string | null> {
+    const key = process.env.SCRAPINGBEE_API_KEY;
+    if (!key) return null;
+    try {
+      const params = new URLSearchParams({
+        api_key: key,
+        url,
+        render_js: 'false',
+        premium_proxy: 'true',
+        country_code: 'es',
+      });
+      const response = await fetch(
+        `https://app.scrapingbee.com/api/v1/?${params}`,
+        { signal: AbortSignal.timeout(30000) },
+      );
+      if (!response.ok) {
+        this.logger.warn(
+          `Eroski ScrapingBee ${url} status=${response.status}`,
+        );
+        return null;
+      }
+      return response.text();
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Eroski ScrapingBee ${url} erro: ${msg}`);
+      return null;
+    }
   }
 
   /**
