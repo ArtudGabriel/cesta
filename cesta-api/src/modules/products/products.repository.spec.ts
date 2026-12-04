@@ -482,3 +482,128 @@ describe('ProductsRepository multi-token tokenize (Sprint 228 #7)', () => {
     });
   });
 });
+
+describe('ProductsRepository.attachEquivalentMeta (S273 D10 ADR 0087)', () => {
+  let repo: ProductsRepository;
+  let prisma: {
+    product: {
+      findMany: jest.Mock;
+    };
+  };
+
+  beforeEach(() => {
+    prisma = { product: { findMany: jest.fn() } };
+    repo = new ProductsRepository(prisma as unknown as PrismaService);
+  });
+
+  function member(opts: {
+    id: string;
+    brand: string | null;
+    gid: string;
+    canonicalProductId?: string | null;
+    price?: number | null;
+    slug?: string;
+  }) {
+    return {
+      id: opts.id,
+      brand: opts.brand,
+      equivalentGroupId: opts.gid,
+      canonicalProductId: opts.canonicalProductId ?? null,
+      prices:
+        opts.price != null
+          ? [
+              {
+                currentPrice: { toString: () => opts.price!.toFixed(2) },
+                supermarket: {
+                  slug: opts.slug ?? 'mercadona',
+                  name: opts.slug ?? 'Mercadona',
+                },
+              },
+            ]
+          : [],
+    };
+  }
+
+  it('filtra membro com canonicalProductId apontando pro produto atual (same-product duplicate)', async () => {
+    const current = {
+      id: 'p-current',
+      canonicalProductId: null,
+      equivalentGroupId: 'g1',
+    } as any;
+    prisma.product.findMany.mockResolvedValueOnce([
+      // same-product cross-super (duplicate deste)
+      member({ id: 'p-dup', brand: 'Hacendado', gid: 'g1', canonicalProductId: 'p-current', price: 0.8, slug: 'dia' }),
+      // equivalente de verdade (outra marca)
+      member({ id: 'p-eq', brand: 'DIA', gid: 'g1', canonicalProductId: null, price: 0.9, slug: 'dia' }),
+      // ele mesmo
+      member({ id: 'p-current', brand: 'Hacendado', gid: 'g1', canonicalProductId: null, price: 1.0 }),
+    ]);
+    await repo.attachEquivalentMeta([current]);
+    expect(current.equivalentMeta.cheapest).not.toBeNull();
+    expect(current.equivalentMeta.cheapest.productId).toBe('p-eq');
+    expect(current.equivalentMeta.count).toBe(2); // ele + p-eq (p-dup filtrado)
+  });
+
+  it('filtra membro onde o produto atual aponta como canonical head', async () => {
+    const current = {
+      id: 'p-dup',
+      canonicalProductId: 'p-canonical',
+      equivalentGroupId: 'g1',
+    } as any;
+    prisma.product.findMany.mockResolvedValueOnce([
+      // head canônico — same product
+      member({ id: 'p-canonical', brand: 'Hacendado', gid: 'g1', canonicalProductId: null, price: 0.9 }),
+      // equivalente real
+      member({ id: 'p-eq', brand: 'DIA', gid: 'g1', canonicalProductId: null, price: 1.0, slug: 'dia' }),
+    ]);
+    await repo.attachEquivalentMeta([current]);
+    expect(current.equivalentMeta.cheapest.productId).toBe('p-eq');
+  });
+
+  it('filtra membro que compartilha canonicalProductId não-nulo', async () => {
+    const current = {
+      id: 'p-dupA',
+      canonicalProductId: 'p-head',
+      equivalentGroupId: 'g1',
+    } as any;
+    prisma.product.findMany.mockResolvedValueOnce([
+      // mesmo canonical head → same product
+      member({ id: 'p-dupB', brand: 'Hacendado', gid: 'g1', canonicalProductId: 'p-head', price: 0.7 }),
+      // equivalente de verdade
+      member({ id: 'p-eq', brand: 'Marca X', gid: 'g1', canonicalProductId: null, price: 1.1, slug: 'dia' }),
+    ]);
+    await repo.attachEquivalentMeta([current]);
+    expect(current.equivalentMeta.cheapest.productId).toBe('p-eq');
+  });
+
+  it('grupo inteiro é same-product → cheapest=null, count=1 (bloco não renderiza client-side)', async () => {
+    const current = {
+      id: 'p-head',
+      canonicalProductId: null,
+      equivalentGroupId: 'g1',
+    } as any;
+    prisma.product.findMany.mockResolvedValueOnce([
+      member({ id: 'p-dup1', brand: 'Hacendado', gid: 'g1', canonicalProductId: 'p-head', price: 0.8 }),
+      member({ id: 'p-dup2', brand: 'Hacendado', gid: 'g1', canonicalProductId: 'p-head', price: 0.9, slug: 'dia' }),
+    ]);
+    await repo.attachEquivalentMeta([current]);
+    expect(current.equivalentMeta.cheapest).toBeNull();
+    expect(current.equivalentMeta.count).toBe(1);
+  });
+
+  it('cenário clássico (sem canonical duplicate): cheapest aponta outra marca válida', async () => {
+    const current = {
+      id: 'p-current',
+      canonicalProductId: null,
+      equivalentGroupId: 'g1',
+    } as any;
+    prisma.product.findMany.mockResolvedValueOnce([
+      member({ id: 'p-current', brand: 'Hacendado', gid: 'g1', price: 1.5 }),
+      member({ id: 'p-dia', brand: 'DIA', gid: 'g1', price: 1.2, slug: 'dia' }),
+      member({ id: 'p-lidl', brand: 'Lidl', gid: 'g1', price: 1.1, slug: 'lidl' }),
+    ]);
+    await repo.attachEquivalentMeta([current]);
+    expect(current.equivalentMeta.cheapest.productId).toBe('p-lidl');
+    expect(current.equivalentMeta.count).toBe(3);
+  });
+});

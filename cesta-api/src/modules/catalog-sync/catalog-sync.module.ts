@@ -25,6 +25,8 @@ import {
 } from './catalog-sync.processor';
 import { CatalogSyncRepository } from './catalog-sync.repository';
 import { CatalogSyncService } from './catalog-sync.service';
+import { NutritionEnrichmentRepository } from './nutrition-enrichment.repository';
+import { NutritionEnrichmentService } from './nutrition-enrichment.service';
 
 @Module({
   imports: [
@@ -45,6 +47,8 @@ import { CatalogSyncService } from './catalog-sync.service';
     BackfillImagesRepository,
     BackfillImagesService,
     BackfillImagesProcessor,
+    NutritionEnrichmentRepository,
+    NutritionEnrichmentService,
     MercadonaAdapter,
     CarrefourAdapter,
     AlcampoAdapter,
@@ -54,6 +58,6 @@ import { CatalogSyncService } from './catalog-sync.service';
     LidlAdapter,
     AldiAdapter,
   ],
-  exports: [CatalogSyncService],
+  exports: [CatalogSyncService, NutritionEnrichmentService],
 })
 export class CatalogSyncModule {}

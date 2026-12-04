@@ -605,6 +605,7 @@
     "equivalentBadgeShort": "Equiv. {price}",
     "equivalentTooltip": "{brand} · {supermarket} · {count} productos equivalentes",
     "equivalentBlockTitle": "Equivalente más barato",
+    "equivalentBlockSubtitle": "Otra marca, mismo tipo y tamaño",
     "equivalentBlockUnknownBrand": "Marca blanca",
     "equivalentBlockCountHint": "{count, plural, one {Hay 1 equivalente más} other {Hay # equivalentes más}}",
     "equivalentBlockAlreadyCheapestTitle": "Ya es el más barato",
