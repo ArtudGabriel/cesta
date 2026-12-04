@@ -2,13 +2,13 @@
 
 import { Loader2, Plus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ProductImage } from "@/features/catalog/components/product-image";
-import { useProducts } from "@/features/catalog/hooks/use-catalog";
+import { useProductsInfinite } from "@/features/catalog/hooks/use-catalog";
 import { formatPrice } from "@/lib/utils";
 import { useAddItem, useList } from "../hooks/use-shopping-lists";
 
@@ -20,10 +20,36 @@ interface AddProductModalProps {
 
 export function AddProductModal({ listId, open, onClose }: AddProductModalProps) {
   const [search, setSearch] = useState("");
-  const { data, isLoading } = useProducts({
+  // Sprint 272 (C6 ADR 0086): paginação infinita. Antes `limit: 15` cortava
+  // buscas amplas ('coca' → 15 cards). Agora rola além dos 15 via
+  // IntersectionObserver no sentinel do fim da lista. Backend /products já
+  // suporta page/limit (useProductsInfinite trata internamente).
+  const {
+    data,
+    isLoading,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useProductsInfinite({
     search: search || undefined,
-    limit: 15,
+    limit: 20,
   });
+  const items = (data?.pages ?? []).flatMap((p) => p.items);
+  const sentinelRef = useRef<HTMLLIElement | null>(null);
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && hasNextPage && !isFetchingNextPage) {
+          void fetchNextPage();
+        }
+      },
+      { rootMargin: "120px" },
+    );
+    io.observe(node);
+    return () => io.disconnect();
+  }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
   const addItem = useAddItem(listId);
   const router = useRouter();
   const t = useTranslations("myList");
@@ -56,12 +82,13 @@ export function AddProductModal({ listId, open, onClose }: AddProductModalProps)
             placeholder={t("searchPlaceholder")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            // Sprint 227 (#7 bundle 2): iOS Safari autocapitaliza primeira
-            // letra por default — quebra busca case-sensitive do user. Força
-            // lowercase + desliga autocorrect/spellcheck pra evitar sugestão
-            // de dicionário iOS atropelar termos tipo "lecge" (typo
-            // intencional pra teste fuzzy).
-            autoCapitalize="none"
+            // Sprint 272 (C6 ADR 0086 — supera S227 #7): autoCapitalize
+            // 'sentences' casa com comportamento natural do teclado iOS/
+            // Android (capitaliza 1ª letra). Backend usa ILIKE case-
+            // insensitive, então 'Coca' e 'coca' produzem o mesmo
+            // resultset. Mantém autoCorrect/spellcheck off pra não trocar
+            // 'lecge' (typo intencional de teste fuzzy) por 'ledge'.
+            autoCapitalize="sentences"
             autoCorrect="off"
             spellCheck={false}
             enterKeyHint="search"
@@ -74,7 +101,7 @@ export function AddProductModal({ listId, open, onClose }: AddProductModalProps)
             <div className="flex justify-center py-6">
               <Loader2 className="h-5 w-5 animate-spin text-cesta-green" />
             </div>
-          ) : (data?.items ?? []).length === 0 ? (
+          ) : items.length === 0 ? (
             // Sprint 227 (#14 bundle 1): empty state explicit. Antes: lista
             // vazia silenciosa parecia bug (user nao sabia se backend 429,
             // se search nao casou, se timeout). Agora distingue "buscou e
@@ -84,7 +111,7 @@ export function AddProductModal({ listId, open, onClose }: AddProductModalProps)
             </p>
           ) : (
             <ul className="space-y-2">
-              {(data?.items ?? []).map((product) => (
+              {items.map((product) => (
                 <li
                   key={product.id}
                   className="flex items-center gap-3 rounded-card border border-border p-2"
@@ -154,6 +181,18 @@ export function AddProductModal({ listId, open, onClose }: AddProductModalProps)
                   </Button>
                 </li>
               ))}
+              {/* Sprint 272 (C6 ADR 0086): sentinel infinite scroll. */}
+              <li
+                ref={sentinelRef}
+                aria-hidden="true"
+                data-testid="add-product-scroll-sentinel"
+                className="h-4"
+              />
+              {isFetchingNextPage && (
+                <li className="flex justify-center py-3">
+                  <Loader2 className="h-5 w-5 animate-spin text-cesta-green" />
+                </li>
+              )}
             </ul>
           )}
         </div>

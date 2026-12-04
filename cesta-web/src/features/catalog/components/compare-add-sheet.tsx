@@ -68,7 +68,8 @@ export function CompareAddSheet({
             onChange={(e) => setQ(e.target.value)}
             placeholder={t("addSheetSearchPlaceholder")}
             className="pl-9"
-            autoCapitalize="none"
+            // Sprint 272 (C6 ADR 0086): alinha com os outros search inputs.
+            autoCapitalize="sentences"
             autoCorrect="off"
             spellCheck={false}
             enterKeyHint="search"
