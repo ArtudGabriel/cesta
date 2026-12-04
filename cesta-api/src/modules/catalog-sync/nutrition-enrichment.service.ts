@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { PrismaService } from '../../database/prisma.service';
+import { NutritionEnrichmentRepository } from './nutrition-enrichment.repository';
 import { pickUserAgent, IDENTIFIED_UA } from './utils/user-agents';
 
 // Sprint 273 (D11 ADR 0088): enriquecimento nutricional via Open Food Facts.
@@ -113,7 +113,7 @@ export function mapOffToNutrition(
 export class NutritionEnrichmentService {
   private readonly logger = new Logger(NutritionEnrichmentService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly repo: NutritionEnrichmentRepository) {}
 
   /**
    * Fetch OFF v2 product endpoint. Retorna `null` em qualquer falha
@@ -165,17 +165,8 @@ export class NutritionEnrichmentService {
       missingAtOff: 0,
     };
 
-    const candidates = await this.prisma.product.findMany({
-      where: {
-        deletedAt: null,
-        canonicalProductId: null,
-        ean: { not: null },
-        calories: null,
-      },
-      select: { id: true, ean: true, name: true },
-      take: opts.limit,
-      orderBy: { updatedAt: 'desc' },
-    });
+    const candidates =
+      await this.repo.findCandidatesWithEanMissingNutrition(opts.limit);
 
     stats.scanned = candidates.length;
     this.logger.log(
@@ -199,19 +190,16 @@ export class NutritionEnrichmentService {
       stats.mapped += 1;
       if (opts.dryRun) continue;
       try {
-        await this.prisma.product.update({
-          where: { id: p.id },
-          data: {
-            calories: mapped.calories,
-            protein: mapped.protein,
-            carbs: mapped.carbs,
-            sugar: mapped.sugar,
-            fat: mapped.fat,
-            saturatedFat: mapped.saturatedFat,
-            fiber: mapped.fiber,
-            salt: mapped.salt,
-            nutritionPer: 100,
-          },
+        await this.repo.updateNutrition(p.id, {
+          calories: mapped.calories,
+          protein: mapped.protein,
+          carbs: mapped.carbs,
+          sugar: mapped.sugar,
+          fat: mapped.fat,
+          saturatedFat: mapped.saturatedFat,
+          fiber: mapped.fiber,
+          salt: mapped.salt,
+          nutritionPer: 100,
         });
         stats.updated += 1;
       } catch (err) {
@@ -235,32 +223,11 @@ export class NutritionEnrichmentService {
     withEan: number;
     pct: number;
   }> {
-    const [total, withNutrition, withEan] = await Promise.all([
-      this.prisma.product.count({
-        where: {
-          deletedAt: null,
-          canonicalProductId: null,
-          prices: { some: { isAvailable: true, deletedAt: null } },
-        },
-      }),
-      this.prisma.product.count({
-        where: {
-          deletedAt: null,
-          canonicalProductId: null,
-          calories: { not: null },
-          prices: { some: { isAvailable: true, deletedAt: null } },
-        },
-      }),
-      this.prisma.product.count({
-        where: {
-          deletedAt: null,
-          canonicalProductId: null,
-          ean: { not: null },
-          prices: { some: { isAvailable: true, deletedAt: null } },
-        },
-      }),
-    ]);
-    const pct = total > 0 ? (withNutrition / total) * 100 : 0;
-    return { totalCanonicalActive: total, withNutrition, withEan, pct };
+    const cov = await this.repo.countCoverage();
+    const pct =
+      cov.totalCanonicalActive > 0
+        ? (cov.withNutrition / cov.totalCanonicalActive) * 100
+        : 0;
+    return { ...cov, pct };
   }
 }

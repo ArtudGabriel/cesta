@@ -25,6 +25,7 @@ import {
 } from './catalog-sync.processor';
 import { CatalogSyncRepository } from './catalog-sync.repository';
 import { CatalogSyncService } from './catalog-sync.service';
+import { NutritionEnrichmentRepository } from './nutrition-enrichment.repository';
 import { NutritionEnrichmentService } from './nutrition-enrichment.service';
 
 @Module({
@@ -46,6 +47,7 @@ import { NutritionEnrichmentService } from './nutrition-enrichment.service';
     BackfillImagesRepository,
     BackfillImagesService,
     BackfillImagesProcessor,
+    NutritionEnrichmentRepository,
     NutritionEnrichmentService,
     MercadonaAdapter,
     CarrefourAdapter,
