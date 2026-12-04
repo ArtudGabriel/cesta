@@ -7,6 +7,8 @@ import type { Product } from "../types/catalog.types";
 const messages = {
   product: {
     equivalentBlockTitle: "Equivalente más barato",
+    // S273 D10 ADR 0087: subtítulo explícito "otra marca, mesmo tipo/tamaño".
+    equivalentBlockSubtitle: "Otra marca, mismo tipo y tamaño",
     equivalentBlockUnknownBrand: "Marca blanca",
     equivalentBlockCountHint:
       "{count, plural, one {Hay 1 equivalente más} other {Hay # equivalentes más}}",
@@ -102,6 +104,10 @@ describe("<EquivalentBlock>", () => {
     expect(block).toBeDefined();
     expect(block.getAttribute("data-count")).toBe("3");
     expect(screen.getByText("Equivalente más barato")).toBeDefined();
+    // S273 D10 ADR 0087: subtítulo explícito evita misdirect.
+    expect(
+      screen.getByText("Otra marca, mismo tipo y tamaño"),
+    ).toBeDefined();
     expect(screen.getByText("Dia Láctea")).toBeDefined();
     expect(screen.getByText("Dia")).toBeDefined();
     expect(screen.getByText("0,95 €")).toBeDefined();

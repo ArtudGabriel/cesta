@@ -296,6 +296,11 @@ export class ProductsRepository {
 
     // Carrega todos os membros vivos dos grupos com seus prices (cheapest).
     // Single query raw-safe: usa Prisma findMany com include selectivo.
+    // Sprint 273 (D10 ADR 0087): puxa canonicalProductId pra filtrar
+    // "equivalentes" que são, na verdade, o MESMO produto cross-super
+    // (canonical duplicate). Esse caso já aparece em `prices[]` via union
+    // dedupe (ADR 0044) — se vazar aqui também, o user clica em "equivalente
+    // mais barato" e cai noutro preço do mesmo produto, não em outra marca.
     const groupMembers = await this.prisma.product.findMany({
       where: {
         equivalentGroupId: { in: groupIds },
@@ -305,6 +310,7 @@ export class ProductsRepository {
         id: true,
         brand: true,
         equivalentGroupId: true,
+        canonicalProductId: true,
         prices: {
           where: {
             isAvailable: true,
@@ -323,12 +329,13 @@ export class ProductsRepository {
       },
     });
 
-    // groupId → list of {productId, brand, bestPrice | null}
+    // groupId → list of members (com canonical pra filtrar same-product).
     const byGroup = new Map<
       string,
       {
         productId: string;
         brand: string | null;
+        canonicalProductId: string | null;
         best: {
           price: number;
           supermarketSlug: string;
@@ -343,6 +350,7 @@ export class ProductsRepository {
       list.push({
         productId: m.id,
         brand: m.brand,
+        canonicalProductId: m.canonicalProductId ?? null,
         best: p
           ? {
               price: Number(p.currentPrice),
@@ -358,10 +366,37 @@ export class ProductsRepository {
       const gid = product.equivalentGroupId;
       if (!gid) continue;
       const members = byGroup.get(gid) ?? [];
-      // Cheapest OUTRO (!== product.id) com price ativo.
+      // Sprint 273 (D10 ADR 0087): candidatos "outro produto do grupo"
+      // só valem se NÃO forem o mesmo produto cross-super:
+      //  - productId !== product.id (não é ele mesmo).
+      //  - canonicalProductId !== product.id (não é duplicate deste).
+      //  - product.canonicalProductId !== m.productId (este não é duplicate
+      //    do membro).
+      //  - canonical compartilhado non-null (A→Head ∧ B→Head) ⇒ dedup.
+      const productCanonical = product.canonicalProductId ?? null;
+      const isSameProduct = (
+        m: { productId: string; canonicalProductId: string | null },
+      ): boolean => {
+        if (m.productId === product.id) return true;
+        if (m.canonicalProductId === product.id) return true;
+        if (productCanonical != null && m.productId === productCanonical) {
+          return true;
+        }
+        if (
+          productCanonical != null &&
+          m.canonicalProductId != null &&
+          m.canonicalProductId === productCanonical
+        ) {
+          return true;
+        }
+        return false;
+      };
+      // Cheapest OUTRO (não same-product) com price ativo.
       let cheapest: EquivalentCheapest | null = null;
+      let otherCount = 0;
       for (const m of members) {
-        if (m.productId === product.id) continue;
+        if (isSameProduct(m)) continue;
+        otherCount += 1;
         if (!m.best) continue;
         if (!cheapest || m.best.price < cheapest.price) {
           cheapest = {
@@ -373,8 +408,10 @@ export class ProductsRepository {
           };
         }
       }
+      // count = outros válidos + 1 (o próprio produto). Preserva semântica
+      // "N produtos no grupo" sem inflar com same-product clones.
       product.equivalentMeta = {
-        count: members.length,
+        count: otherCount + 1,
         cheapest,
       };
     }

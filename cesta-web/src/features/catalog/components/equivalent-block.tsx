@@ -80,11 +80,20 @@ export function EquivalentBlock({ product }: { product: Product }) {
       data-count={product.equivalentCount}
       data-state="cheaper-exists"
     >
-      <header className="mb-3 flex items-center gap-2 text-amber">
-        <Shuffle className="h-4 w-4" aria-hidden />
-        <h3 className="font-display text-sm font-bold uppercase tracking-wide">
-          {t("equivalentBlockTitle")}
-        </h3>
+      <header className="mb-3">
+        <div className="flex items-center gap-2 text-amber">
+          <Shuffle className="h-4 w-4" aria-hidden />
+          <h3 className="font-display text-sm font-bold uppercase tracking-wide">
+            {t("equivalentBlockTitle")}
+          </h3>
+        </div>
+        {/* Sprint 273 (D10 ADR 0087): subtítulo explícito evita misdirect —
+            user agora sabe que o link vai pra OUTRA marca, mesmo tipo +
+            tamanho, não pro mesmo produto noutro mercado. "Mesmo produto
+            cross-super" já aparece em `prices[]` (preço por mercado). */}
+        <p className="mt-1 text-xs text-ink/70">
+          {t("equivalentBlockSubtitle")}
+        </p>
       </header>
       <Link
         href={`/${locale}/produto/${cheapest.productId}`}
