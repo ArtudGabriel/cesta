@@ -422,6 +422,11 @@ export const VARIANT_TOKENS = [
   // positive diag: Viñas del Vero rosado colapsado com tinto). 'blanco'
   // já listado em chocolate · aqui serve pra vinho tbm.
   'tinto', 'rosado', 'espumoso', 'cava',
+  // Sprint 266b (Boss VETO dry-run full): Rexona invisible ice fresh ≠
+  // invisible (variant via produto axis). antitranspirante/antimanchas
+  // marcam linha specific. Desodorante specific — não genérico.
+  'ice fresh', 'ice', 'fresh', 'antitranspirante', 'antimanchas',
+  'cotton', 'invisible',
   // Leche/yogur/dairy — discriminantes de tipo
   'entera', 'semidesnatada', 'desnatada', 'sin lactosa',
   'griego', 'fresa', 'vainilla',

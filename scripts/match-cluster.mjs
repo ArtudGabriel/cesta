@@ -162,23 +162,21 @@ function tokenJaccard(a, b) {
  * extras (tableta, wafer, stick, rollon, champu, mascarilla) já rejeitam
  * pares diferentes ANTES do Jaccard, então containment fica seguro aqui.
  */
-// Sprint 266 (ADR 0077): containment expandido até 3 tokens.
-// Antes (S259b): só smaller.size === 1 (ex: "original" ⊆ "patata original").
-// Boss diagnóstico S266: Jaccard mata 172 → 16 (~91% rejeita). Muitos
-// pares com brand+size+variant MATCH mas nome strip deixa 2-3 tokens
-// discriminantes só num lado. Ex:
-//   A norm "coca cola zero azucar"  (4 tokens)
-//   B norm "coca cola zero"          (3 tokens) → containment 3-token ⊆ 4-token
-// Jaccard 3/4 = 0.75 ≥ 0.6 passaria, mas se tokenMin fosse 0.8 falharia.
-// Agora `smaller.size <= 3` pra abrir recall onde brand+size+variant já
-// são sinal forte.
+// Sprint 266b (Boss VETO dry-run full): revert containment pra ≤1 token.
+// S266 abriu ≤3 pra ganhar recall, mas Boss encontrou falsos positivos:
+// "Papilla arroz pollo Hero" (2 tokens) ⊆ "Papilla zanahorias arroz
+// caldito pollo Hero" (4) · ingrediente/sabor extras fazem SKU diferente.
+// Tokens "zanahorias"/"caldito" não estão em VARIANT_TOKENS (lista
+// discreta · infactível adicionar todos ingredientes). Reverter pra
+// smaller.size === 1 (padrão S259b) e discriminantes ganham via
+// VARIANT_TOKENS expand (Rexona ice/fresh/antitranspirante).
 function tokenContainment(a, b) {
   const ta = new Set((a ?? '').split(/\s+/).filter(Boolean));
   const tb = new Set((b ?? '').split(/\s+/).filter(Boolean));
   if (ta.size === 0 || tb.size === 0) return false;
   const smaller = ta.size <= tb.size ? ta : tb;
   const bigger = ta.size <= tb.size ? tb : ta;
-  if (smaller.size > 3) return false;
+  if (smaller.size !== 1) return false;
   for (const t of smaller) if (!bigger.has(t)) return false;
   return true;
 }
@@ -210,15 +208,19 @@ async function findCrossMarketPairs(prisma, { lowSim, limit, hasSoftDelete }) {
   // S266 (ADR 0077): carrega super_slugs além de super_ids. Usado pra
   // inferPrivateLabel scoped quando brand==null (Mercadona/Dia/etc
   // private label fallback · pattern S245d match-equivalent).
+  // S266b (Boss VETO fix 4): carrega min current_price (cheapest) pra
+  // sanity ±40% unit-price + print no sample dry-run.
   return prisma.$queryRawUnsafe(
     `
     WITH product_supers AS (
       SELECT p.id, p.name, p.brand, p.normalized_name, p.ean, p.created_at,
              p.package_size, p.package_unit,
              array_agg(DISTINCT pp.supermarket_id) AS super_ids,
-             array_agg(DISTINCT s.slug) AS super_slugs
+             array_agg(DISTINCT s.slug) AS super_slugs,
+             MIN(pp.current_price)::float8 AS min_price
       FROM products p
       JOIN product_prices pp ON pp.product_id = p.id ${softDeleteFilter}
+        AND pp.is_available = true
       JOIN supermarkets s ON s.id = pp.supermarket_id
       WHERE p.deleted_at IS NULL
         AND p.canonical_product_id IS NULL
@@ -234,11 +236,11 @@ async function findCrossMarketPairs(prisma, { lowSim, limit, hasSoftDelete }) {
       d.id AS a_id, d.name AS a_name, d.brand AS a_brand, d.ean AS a_ean,
         d.created_at AS a_created_at, d.normalized_name AS a_normalized,
         d.package_size AS a_package_size, d.package_unit AS a_package_unit,
-        d.super_slugs AS a_super_slugs,
+        d.super_slugs AS a_super_slugs, d.min_price AS a_min_price,
       c.id AS b_id, c.name AS b_name, c.brand AS b_brand, c.ean AS b_ean,
         c.created_at AS b_created_at, c.normalized_name AS b_normalized,
         c.package_size AS b_package_size, c.package_unit AS b_package_unit,
-        c.super_slugs AS b_super_slugs,
+        c.super_slugs AS b_super_slugs, c.min_price AS b_min_price,
       word_similarity(d.normalized_name, c.normalized_name) AS sql_sim
     FROM base d
     JOIN product_supers c ON c.id > d.id
@@ -543,6 +545,8 @@ async function main() {
         created_at: p.a_created_at,
         packageSize: p.a_package_size,
         packageUnit: p.a_package_unit,
+        superSlugs: p.a_super_slugs ?? [],
+        minPrice: p.a_min_price,
       };
       const recB = {
         id: p.b_id,
@@ -552,6 +556,8 @@ async function main() {
         created_at: p.b_created_at,
         packageSize: p.b_package_size,
         packageUnit: p.b_package_unit,
+        superSlugs: p.b_super_slugs ?? [],
+        minPrice: p.b_min_price,
       };
       products.set(p.a_id, recA);
       products.set(p.b_id, recB);
@@ -559,15 +565,84 @@ async function main() {
     }
 
     const components = uf.components();
-    const clusters = [];
+    const rawClusters = [];
     for (const [, nodeIds] of components) {
       if (nodeIds.length < 2) continue;
       const members = nodeIds.map((id) => products.get(id)).filter(Boolean);
       const canonical = electCanonical(members);
       const duplicates = members.filter((m) => m.id !== canonical.id);
-      clusters.push({ canonical, duplicates, size: members.length });
+      rawClusters.push({ canonical, duplicates, size: members.length });
+    }
+
+    // Sprint 266b (Boss VETO fix 1): cluster canonical cross-super
+    // invariant · cada super vota 1x. Sync cria duplicatas intra-super
+    // (mesmo SKU, diferente id) · union-find junta via cadeia Jaccard.
+    // Fix: SPLIT via dedupe member-por-super (pattern "partir union-
+    // find" Boss) — manter 1 member por super dentro do cluster (prefere
+    // canonical se ainda vive). Clusters pós-split com <2 supers são
+    // rejected (zero cross-super gain).
+    function splitClusterOneMemberPerSuper(cluster) {
+      const perSuper = new Map();
+      for (const m of [cluster.canonical, ...cluster.duplicates]) {
+        const slug = (m.superSlugs ?? [])[0];
+        if (!slug) continue;
+        if (!perSuper.has(slug)) perSuper.set(slug, m);
+      }
+      const members = [...perSuper.values()];
+      if (members.length < 2) return null; // só 1 super pós-split
+      const canonical = members.includes(cluster.canonical)
+        ? cluster.canonical
+        : electCanonical(members);
+      const duplicates = members.filter((m) => m.id !== canonical.id);
+      return { canonical, duplicates, size: members.length };
+    }
+
+    // Sprint 266b (Boss VETO fix 4): sanity ±40% unit-price. Pares com
+    // nome idêntico mas packageSize diferente (ex: Mercadona Hacendado
+    // "Leche entera" 1L vs pack 6×1L) teriam preço total muito
+    // diferente (~1.20€ vs ~6.80€). Reject se ratio(max/min) > 1.4.
+    // size já checado strict fase 3 · esse ±40% é defesa extra pros
+    // casos packSize absorveu no name match mas edge DB inconsistency.
+    function clusterUnitPricePlausible(cluster) {
+      const prices = [cluster.canonical, ...cluster.duplicates]
+        .map((m) => m.minPrice)
+        .filter((p) => typeof p === 'number' && p > 0);
+      if (prices.length < 2) return true; // insuficiente pra julgar
+      const min = Math.min(...prices);
+      const max = Math.max(...prices);
+      return max / min <= 1.4;
+    }
+
+    const clusters = [];
+    let splitSameSuper = 0;
+    let rejectedSingleSuper = 0;
+    let rejectedPriceImplausible = 0;
+    for (const raw of rawClusters) {
+      // Fix 1: dedupe member-por-super (partir union-find). Se cluster
+      // original tinha duplicatas intra-super, split preserva só 1 por
+      // super pra manter invariant cross-super.
+      const originalSupers = new Set(
+        [raw.canonical, ...raw.duplicates].flatMap((m) => m.superSlugs ?? []),
+      );
+      const hadDup =
+        [raw.canonical, ...raw.duplicates].length > originalSupers.size;
+      const split = splitClusterOneMemberPerSuper(raw);
+      if (!split) {
+        rejectedSingleSuper += 1;
+        continue;
+      }
+      if (hadDup) splitSameSuper += 1;
+      if (!clusterUnitPricePlausible(split)) {
+        rejectedPriceImplausible += 1;
+        continue;
+      }
+      clusters.push(split);
     }
     clusters.sort((a, b) => b.size - a.size);
+
+    console.log(
+      `\n[S266b fixes] Split same-super duplicatas: ${splitSameSuper} · Rejected single-super pós-split: ${rejectedSingleSuper} · Rejected unit-price >40%: ${rejectedPriceImplausible}`,
+    );
 
     const totalDuplicates = clusters.reduce((s, c) => s + c.duplicates.length, 0);
     console.log(`\nClusters N>=2: ${clusters.length}`);
@@ -606,20 +681,28 @@ async function main() {
       return out;
     }
 
+    // Sprint 266b (Boss VETO fix 4): print product_id + price por
+    // member sample pra Boss auditar cross-super vs same-super + pack
+    // consistency. formato: id prefix[:8] · superSlugs · €price.
+    function memberLine(m) {
+      const sz = effectiveSize(m.name, m.packageSize, m.packageUnit);
+      const szStr = sz ? `${sz.value}${sz.unit}${sz.pack > 1 ? `×${sz.pack}` : ''}` : '∅';
+      const priceStr =
+        typeof m.minPrice === 'number' && m.minPrice > 0
+          ? `€${m.minPrice.toFixed(2)}`
+          : '€?';
+      const superStr = (m.superSlugs ?? []).join(',') || '∅';
+      return `${m.id.slice(0, 10)} @${superStr} ${priceStr} · "${m.name}" [${m.brand ?? '∅'}|${szStr}]`;
+    }
+
     // Sample QA — Sprint 259: nomes COMPLETOS (sem slice).
     const SAMPLE = parseInt(process.env.SAMPLE_CLUSTERS ?? String(sample), 10);
     console.log(`\nSample clusters (${Math.min(SAMPLE, clusters.length)}/${clusters.length}):`);
     console.log('-'.repeat(72));
     for (const c of clusters.slice(0, SAMPLE)) {
-      const sz = effectiveSize(c.canonical.name, c.canonical.packageSize, c.canonical.packageUnit);
-      const szStr = sz ? `${sz.value}${sz.unit}${sz.pack > 1 ? `×${sz.pack}` : ''}` : '∅';
-      console.log(
-        `  cluster=${c.size} canonical[ean=${c.canonical.ean ?? '∅'}]: "${c.canonical.name}" [${c.canonical.brand ?? '∅'}|${szStr}]`,
-      );
+      console.log(`  cluster=${c.size} canonical: ${memberLine(c.canonical)}`);
       for (const d of dedupeMembersForSample(c.duplicates)) {
-        const dsz = effectiveSize(d.name, d.packageSize, d.packageUnit);
-        const dszStr = dsz ? `${dsz.value}${dsz.unit}${dsz.pack > 1 ? `×${dsz.pack}` : ''}` : '∅';
-        console.log(`     → "${d.name}" [${d.brand ?? '∅'}|${dszStr}]`);
+        console.log(`     → ${memberLine(d)}`);
       }
     }
 
@@ -629,18 +712,16 @@ async function main() {
       console.log(`\n⚠️  Clusters N>2 (revisar manualmente · ${bigClusters.length}):`);
       console.log('-'.repeat(72));
       for (const c of bigClusters) {
-        const sz = effectiveSize(c.canonical.name, c.canonical.packageSize, c.canonical.packageUnit);
-        const szStr = sz ? `${sz.value}${sz.unit}${sz.pack > 1 ? `×${sz.pack}` : ''}` : '∅';
-        console.log(
-          `  cluster=${c.size} canonical[ean=${c.canonical.ean ?? '∅'}]: "${c.canonical.name}" [${c.canonical.brand ?? '∅'}|${szStr}]`,
-        );
+        console.log(`  cluster=${c.size} canonical: ${memberLine(c.canonical)}`);
         for (const d of dedupeMembersForSample(c.duplicates)) {
-          const dsz = effectiveSize(d.name, d.packageSize, d.packageUnit);
-          const dszStr = dsz ? `${dsz.value}${dsz.unit}${dsz.pack > 1 ? `×${dsz.pack}` : ''}` : '∅';
-          console.log(`     → "${d.name}" [${d.brand ?? '∅'}|${dszStr}]`);
+          console.log(`     → ${memberLine(d)}`);
         }
       }
     }
+
+    // S266b: clusters array já foi filtrado (same-super + price). As
+    // métricas finais usam `clusters.length` e `totalDuplicates` declarados
+    // acima (linha ~630), já computados pós-filter.
 
     // Sprint 259 — métrica final: links novos projetados + % multi-mercado
     // pós-apply hipotético.
