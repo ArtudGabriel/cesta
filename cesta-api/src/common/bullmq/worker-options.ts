@@ -19,10 +19,13 @@ import type { WorkerOptions } from 'bullmq';
  *   seguem recomendação Boss ADR 0059 §2. drainDelay NÃO afeta latência de
  *   job novo (Redis notifica BRPOPLPUSH no instante do queue.add); só
  *   controla reconnect quando blocking expira sem job.
- * - **Cron-only** (`withCronOnlyOptions`): workers acordados só por
- *   @nestjs/schedule cron tick in-process. Idle 23-24h por dia.
- *   drainDelay=3600s (1h) + stalledInterval=1800s (30min). Reduz polling
- *   idle ao mínimo que mantém BullMQ saudável (reconnect preserva lease).
+ * - **Cron-only** (`withCronOnlyOptions`): workers acordados só por BullMQ
+ *   repeatable job firing (pattern ADR 0033 · S269b ADR 0089 consolidou
+ *   em master cron). Idle 23-24h por dia. drainDelay=3600s (1h) +
+ *   stalledInterval=1800s (30min). Reduz polling idle ao mínimo que
+ *   mantém BullMQ saudável (reconnect preserva lease). (@nestjs/schedule
+ *   não está instalado; pode ser migração futura pra cortar o último
+ *   scheduler Redis-side.)
  *
  * Math projeção idle 12 queues:
  * - ANTES: (30s drainDelay + 120s stalled) · 12 queues = ~43k cmds/dia idle.
@@ -57,7 +60,8 @@ export function withBandwidthOptions<T extends Partial<WorkerOptions>>(
 
 /**
  * Sprint 257 (ADR 0059) — perfil cron-only: worker fica idle 23-24h por
- * dia, acordado só por @nestjs/schedule in-process. Minimiza polling Upstash.
+ * dia, acordado só por BullMQ repeatable cron fire (S269b ADR 0089 master
+ * cron consolidado). Minimiza polling Upstash.
  */
 export function withCronOnlyOptions<T extends Partial<WorkerOptions>>(
   extra: T = {} as T,
