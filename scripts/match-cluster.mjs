@@ -162,13 +162,23 @@ function tokenJaccard(a, b) {
  * extras (tableta, wafer, stick, rollon, champu, mascarilla) já rejeitam
  * pares diferentes ANTES do Jaccard, então containment fica seguro aqui.
  */
+// Sprint 266 (ADR 0077): containment expandido até 3 tokens.
+// Antes (S259b): só smaller.size === 1 (ex: "original" ⊆ "patata original").
+// Boss diagnóstico S266: Jaccard mata 172 → 16 (~91% rejeita). Muitos
+// pares com brand+size+variant MATCH mas nome strip deixa 2-3 tokens
+// discriminantes só num lado. Ex:
+//   A norm "coca cola zero azucar"  (4 tokens)
+//   B norm "coca cola zero"          (3 tokens) → containment 3-token ⊆ 4-token
+// Jaccard 3/4 = 0.75 ≥ 0.6 passaria, mas se tokenMin fosse 0.8 falharia.
+// Agora `smaller.size <= 3` pra abrir recall onde brand+size+variant já
+// são sinal forte.
 function tokenContainment(a, b) {
   const ta = new Set((a ?? '').split(/\s+/).filter(Boolean));
   const tb = new Set((b ?? '').split(/\s+/).filter(Boolean));
   if (ta.size === 0 || tb.size === 0) return false;
   const smaller = ta.size <= tb.size ? ta : tb;
   const bigger = ta.size <= tb.size ? tb : ta;
-  if (smaller.size !== 1) return false;
+  if (smaller.size > 3) return false;
   for (const t of smaller) if (!bigger.has(t)) return false;
   return true;
 }
@@ -197,14 +207,19 @@ async function hasProductPriceDeletedAt(prisma) {
  */
 async function findCrossMarketPairs(prisma, { lowSim, limit, hasSoftDelete }) {
   const softDeleteFilter = hasSoftDelete ? 'AND pp.deleted_at IS NULL' : '';
+  // S266 (ADR 0077): carrega super_slugs além de super_ids. Usado pra
+  // inferPrivateLabel scoped quando brand==null (Mercadona/Dia/etc
+  // private label fallback · pattern S245d match-equivalent).
   return prisma.$queryRawUnsafe(
     `
     WITH product_supers AS (
       SELECT p.id, p.name, p.brand, p.normalized_name, p.ean, p.created_at,
              p.package_size, p.package_unit,
-             array_agg(DISTINCT pp.supermarket_id) AS super_ids
+             array_agg(DISTINCT pp.supermarket_id) AS super_ids,
+             array_agg(DISTINCT s.slug) AS super_slugs
       FROM products p
       JOIN product_prices pp ON pp.product_id = p.id ${softDeleteFilter}
+      JOIN supermarkets s ON s.id = pp.supermarket_id
       WHERE p.deleted_at IS NULL
         AND p.canonical_product_id IS NULL
       GROUP BY p.id, p.name, p.brand, p.normalized_name, p.ean, p.created_at,
@@ -219,9 +234,11 @@ async function findCrossMarketPairs(prisma, { lowSim, limit, hasSoftDelete }) {
       d.id AS a_id, d.name AS a_name, d.brand AS a_brand, d.ean AS a_ean,
         d.created_at AS a_created_at, d.normalized_name AS a_normalized,
         d.package_size AS a_package_size, d.package_unit AS a_package_unit,
+        d.super_slugs AS a_super_slugs,
       c.id AS b_id, c.name AS b_name, c.brand AS b_brand, c.ean AS b_ean,
         c.created_at AS b_created_at, c.normalized_name AS b_normalized,
         c.package_size AS b_package_size, c.package_unit AS b_package_unit,
+        c.super_slugs AS b_super_slugs,
       word_similarity(d.normalized_name, c.normalized_name) AS sql_sim
     FROM base d
     JOIN product_supers c ON c.id > d.id
@@ -331,18 +348,47 @@ async function main() {
     const rawPairs = await findCrossMarketPairs(prisma, { lowSim, limit, hasSoftDelete });
     console.log(`SQL pairs: ${rawPairs.length}`);
 
-    // Fase 2: brand match com extração dicionário.
+    // Fase 2: brand match com extração dicionário + inferPrivateLabel.
     //
     // Sprint 248c (Boss bug #11 RC2 2026-11-28): comparação antiga via
     // `toLowerCase()` deixava passar diferenças de hifen/espaço entre
     // adapters ("COCA COLA" LIDL vs "Coca-Cola" DIA). `normalizeBrandForMatch`
     // colapsa separadores + remove diacríticos antes do compare.
-    console.log('[2/6] JS brand filter (dicionário extractBrand pra NULLs · normalize separador)...');
+    //
+    // Sprint 266 (ADR 0077): inferPrivateLabel fallback NULL-brand +
+    // single-super, igual pattern match-equivalent S245d/S260. Mercadona
+    // Hacendado é DB.brand=NULL massivamente · extractBrand(name) não acha
+    // se nome não cita marca (ex: "Leche entera brik 1L"). Boss diag S266:
+    // brand filter mata 156724 → 3096 (98%) · maior gargalo. Private-label
+    // fallback escopo restrito (único super no array_agg) evita contaminar
+    // pares genuínos de outras marcas.
+    console.log('[2/6] JS brand filter (extractBrand(name) prio · inferPrivateLabel S266 · normalize separador)...');
     const brandPairs = [];
     const brandRejected = [];
+    // S266 (ADR 0077): private-label por super quando brand remain NULL
+    // + single super. Alinha S245d/S260 inferPrivateLabel pattern.
+    const STORE_PRIVATE_LABEL = {
+      mercadona: 'Hacendado',
+      dia: 'Dia',
+      carrefour: 'Carrefour',
+      alcampo: 'Alcampo',
+      eroski: 'Eroski',
+      froiz: 'Froiz',
+      lidl: 'Milbona',
+      aldi: 'Milsani',
+    };
+    function inferBrand(initial, supers) {
+      if (initial) return initial;
+      if (!Array.isArray(supers) || supers.length !== 1) return null;
+      return STORE_PRIVATE_LABEL[supers[0]] ?? null;
+    }
     for (const p of rawPairs) {
-      const ba = p.a_brand ?? extractBrand(p.a_name);
-      const bb = p.b_brand ?? extractBrand(p.b_name);
+      // S266: extractBrand(name) prioritário · r.brand fallback ·
+      // inferPrivateLabel último recurso (single super scope).
+      let ba = extractBrand(p.a_name) ?? p.a_brand;
+      let bb = extractBrand(p.b_name) ?? p.b_brand;
+      ba = inferBrand(ba, p.a_super_slugs);
+      bb = inferBrand(bb, p.b_super_slugs);
       if (!ba || !bb) {
         if (debugFunnel && brandRejected.length < 10) {
           brandRejected.push({ reason: !ba && !bb ? 'both-null' : !ba ? 'a-null' : 'b-null', p, ba, bb });
@@ -541,6 +587,25 @@ async function main() {
       }
     }
 
+    // Sprint 266 (ADR 0077): dedupe visual pra output. DB tem produtos
+    // mesmo nome+brand+size diferente id (sync criou SKU duplicado) —
+    // cluster inclui 2 vezes. No apply isso é benigno (updateMany
+    // idempotente), mas visualmente infla sample. Filtrar por
+    // (name|brand|size) show-once pra Boss revisar.
+    function dedupeMembersForSample(members) {
+      const seen = new Set();
+      const out = [];
+      for (const m of members) {
+        const sz = effectiveSize(m.name, m.packageSize, m.packageUnit);
+        const szKey = sz ? `${sz.value}${sz.unit}×${sz.pack}` : '∅';
+        const key = `${(m.name ?? '').toLowerCase().trim()}|${(m.brand ?? '').toLowerCase()}|${szKey}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(m);
+      }
+      return out;
+    }
+
     // Sample QA — Sprint 259: nomes COMPLETOS (sem slice).
     const SAMPLE = parseInt(process.env.SAMPLE_CLUSTERS ?? String(sample), 10);
     console.log(`\nSample clusters (${Math.min(SAMPLE, clusters.length)}/${clusters.length}):`);
@@ -551,7 +616,7 @@ async function main() {
       console.log(
         `  cluster=${c.size} canonical[ean=${c.canonical.ean ?? '∅'}]: "${c.canonical.name}" [${c.canonical.brand ?? '∅'}|${szStr}]`,
       );
-      for (const d of c.duplicates) {
+      for (const d of dedupeMembersForSample(c.duplicates)) {
         const dsz = effectiveSize(d.name, d.packageSize, d.packageUnit);
         const dszStr = dsz ? `${dsz.value}${dsz.unit}${dsz.pack > 1 ? `×${dsz.pack}` : ''}` : '∅';
         console.log(`     → "${d.name}" [${d.brand ?? '∅'}|${dszStr}]`);
@@ -569,7 +634,7 @@ async function main() {
         console.log(
           `  cluster=${c.size} canonical[ean=${c.canonical.ean ?? '∅'}]: "${c.canonical.name}" [${c.canonical.brand ?? '∅'}|${szStr}]`,
         );
-        for (const d of c.duplicates) {
+        for (const d of dedupeMembersForSample(c.duplicates)) {
           const dsz = effectiveSize(d.name, d.packageSize, d.packageUnit);
           const dszStr = dsz ? `${dsz.value}${dsz.unit}${dsz.pack > 1 ? `×${dsz.pack}` : ''}` : '∅';
           console.log(`     → "${d.name}" [${d.brand ?? '∅'}|${dszStr}]`);
