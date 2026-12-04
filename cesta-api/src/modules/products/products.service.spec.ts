@@ -870,3 +870,151 @@ describe('ProductsService.findMany — S237 search ranking', () => {
     expect(res.total).toBe(5);
   });
 });
+
+describe('ProductsService.findMany — S272 (C9 ADR 0085) intercalar mercados', () => {
+  let service: ProductsService;
+  let repoMock: { findMany: jest.Mock };
+
+  // Fixture compacta: só os campos usados por fromEntity que importam
+  // pra composição da cheapestSupermarketSlug (via prices[0].supermarket).
+  function make(id: string, name: string, slug: string, cents: number) {
+    const supermarket = {
+      id: `sm-${slug}`,
+      slug,
+      name: slug,
+      color: null,
+      logoUrl: null,
+      website: null,
+      isActive: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    return {
+      id,
+      name,
+      brand: null,
+      normalizedName: name.toLowerCase(),
+      ean: null,
+      imageUrl: null,
+      categoryId: null,
+      category: null,
+      packageSize: 1,
+      packageUnit: 'LITER',
+      comparisonUnit: 'LITER',
+      calories: null,
+      protein: null,
+      fat: null,
+      saturatedFat: null,
+      carbs: null,
+      sugar: null,
+      salt: null,
+      fiber: null,
+      nutritionPer: null,
+      nutriScore: null,
+      isVegan: false,
+      isVegetarian: false,
+      isGlutenFree: false,
+      isLactoseFree: false,
+      deletedAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      prices: [
+        {
+          id: `price-${id}`,
+          productId: id,
+          supermarketId: supermarket.id,
+          currentPrice: { toString: () => (cents / 100).toFixed(2) } as any,
+          previousPrice: null,
+          onPromotion: false,
+          isAvailable: true,
+          isStale: false,
+          lastSyncedAt: new Date(),
+          confidenceScore: 1,
+          source: 'official_api',
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          supermarket,
+        },
+      ],
+    };
+  }
+
+  beforeEach(async () => {
+    repoMock = { findMany: jest.fn() };
+    const module = await Test.createTestingModule({
+      providers: [
+        ProductsService,
+        { provide: ProductsRepository, useValue: repoMock as any },
+      ],
+    }).compile();
+    service = module.get(ProductsService);
+  });
+
+  it('busca "leche" com 4 produtos Mercadona + 2 DIA + 1 Lidl + 1 Eroski → primeiras 4 posições cobrem 4 mercados', async () => {
+    // Nome começando com "Leche" em todos pra score equivalente (tier 0
+    // name-start). Diferenças só em preço + mercado.
+    const items = [
+      // Cheap-first (Mercadona + DIA dominam preço); scorePhraseMatch
+      // igual, tiebreak é preço.
+      make('m1', 'Leche entera 1L', 'mercadona', 100),
+      make('m2', 'Leche desnatada 1L', 'mercadona', 105),
+      make('d1', 'Leche fresca 1L', 'dia', 110),
+      make('m3', 'Leche semidesnatada 1L', 'mercadona', 115),
+      make('d2', 'Leche sin lactosa 1L', 'dia', 120),
+      make('m4', 'Leche entera brick 500ml', 'mercadona', 125),
+      make('l1', 'Leche entera botella 1L', 'lidl', 130),
+      make('e1', 'Leche entera eco 1L', 'eroski', 135),
+    ];
+    repoMock.findMany.mockResolvedValue({ items, total: 8 });
+
+    const res = await service.findMany({
+      search: 'leche',
+      page: 1,
+      limit: 4,
+      skip: 0,
+    } as any);
+
+    const firstSlugs = res.items.map((p: any) => p.cheapestSupermarketSlug);
+    const unique = new Set(firstSlugs);
+    // Rodada 1 do interleave cobre 4 mercados distintos.
+    expect(unique.size).toBe(4);
+    expect(unique.has('mercadona')).toBe(true);
+    expect(unique.has('dia')).toBe(true);
+    expect(unique.has('lidl')).toBe(true);
+    expect(unique.has('eroski')).toBe(true);
+  });
+
+  it('único mercado nos results → interleave no-op, ordem preservada', async () => {
+    const items = [
+      make('a', 'Leche 1', 'mercadona', 100),
+      make('b', 'Leche 2', 'mercadona', 110),
+      make('c', 'Leche 3', 'mercadona', 120),
+    ];
+    repoMock.findMany.mockResolvedValue({ items, total: 3 });
+    const res = await service.findMany({
+      search: 'leche',
+      page: 1,
+      limit: 3,
+      skip: 0,
+    } as any);
+    expect(res.items.map((p: any) => p.id)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('browse sem search NÃO intercalar (só rank + ordem natural do repo)', async () => {
+    const items = [
+      make('m1', 'A', 'mercadona', 100),
+      make('m2', 'B', 'mercadona', 110),
+      make('d1', 'C', 'dia', 120),
+    ];
+    repoMock.findMany.mockResolvedValue({ items, total: 3 });
+    // Sem search → fast path (findMany direto, applySort por cheapest).
+    const res = await service.findMany({
+      page: 1,
+      limit: 3,
+      skip: 0,
+    } as any);
+    // Ordem: cheapest sort → m1(100), m2(110), d1(120). Interleave não
+    // dispara nesse caminho.
+    expect(res.items.map((p: any) => p.id)).toEqual(['m1', 'm2', 'd1']);
+  });
+});

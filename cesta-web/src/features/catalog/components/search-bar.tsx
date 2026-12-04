@@ -46,13 +46,12 @@ export function SearchBar({
         aria-autocomplete="list"
         aria-controls="search-suggestions-list"
         aria-activedescendant={ariaActivedescendant}
-        // Sprint 227 (#7 bundle 2): iOS Safari auto-capitaliza primeira letra
-        // de inputs textuais por default (autocapitalize="sentences"), e
-        // autocorrect/spellcheck normalizam termos tipo "leche" → "Leche" ou
-        // trocam por sugestão do dicionário. Backend ILIKE do catalog é
-        // case-insensitive mas usuário iOS via caracteres maiúsculos surgindo
-        // inesperados + sugestões penduradas quebrando a busca.
-        autoCapitalize="none"
+        // Sprint 272 (C6 ADR 0086 — supera S227 #7): autoCapitalize
+        // 'sentences' casa com o teclado iOS/Android natural (1ª letra
+        // capital). Backend ILIKE case-insensitive, zero efeito em
+        // resultset. autoCorrect/spellcheck seguem off pra preservar
+        // typos intencionais (fuzzy fallback usa 'lecge' → 'leche').
+        autoCapitalize="sentences"
         autoCorrect="off"
         spellCheck={false}
         enterKeyHint="search"

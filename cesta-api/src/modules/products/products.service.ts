@@ -8,6 +8,7 @@ import {
   ProductSearchResponseDto,
 } from './dtos/product-search.dto';
 import { SuggestResponseDto, SuggestionDto } from './dtos/suggest-query.dto';
+import { interleaveByMarket } from './interleave-by-market';
 import { scorePhraseMatch } from './match-score.util';
 import { ProductsRepository } from './products.repository';
 
@@ -65,11 +66,20 @@ export class ProductsService {
     fuzzyQuery: string;
   } | null> {
     if (searchQuery.length < 3) return null;
-    const rows = await this.repo.findFuzzyProducts(searchQuery, filters.limit);
+    // Sprint 272 (ADR 0085): oversample pra permitir interleave com
+    // espaço pra round-robin equilibrado. Antes pegava exact filters.limit,
+    // o que deixava a saída fuzzy enviesada pra qualquer mercado que
+    // dominasse a similaridade pg_trgm.
+    const fuzzyOversample = Math.min(Math.max(filters.limit * 5, 40), 100);
+    const rows = await this.repo.findFuzzyProducts(searchQuery, fuzzyOversample);
     if (rows.length === 0) return null;
+    const mapped = rows.map(ProductResponseDto.fromEntity);
+    const intercalated = interleaveByMarket(mapped);
+    const skip = filters.skip ?? 0;
+    const sliced = intercalated.slice(skip, skip + filters.limit);
     return {
-      items: rows.map(ProductResponseDto.fromEntity),
-      total: rows.length,
+      items: sliced,
+      total: intercalated.length,
       page: filters.page,
       limit: filters.limit,
       fuzzyFallback: true,
@@ -121,6 +131,13 @@ export class ProductsService {
         Product & { category: Category | null }
       >(items.map((r) => [r.id, r]));
       mapped = this.applySearchRanking(mapped, rawById, searchQuery);
+      // Sprint 272 (ADR 0085): intercalar mercados após ranking. Antes,
+      // busca 'leche' retornava Mercadona + DIA em cima (preço mais
+      // barato + alto match), e Lidl/Aldi/Eroski/Froiz sumiam das
+      // primeiras páginas. Round-robin por `cheapestSupermarketSlug`
+      // preserva o tier de ranking (produtos melhor ranqueados saem
+      // primeiro em cada rodada) mas garante diversidade visível.
+      mapped = interleaveByMarket(mapped);
     } else {
       mapped = this.applySort(mapped, filters.sortBy);
     }

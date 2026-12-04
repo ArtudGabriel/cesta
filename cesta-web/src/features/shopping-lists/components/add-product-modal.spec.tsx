@@ -22,10 +22,22 @@ vi.mock("../hooks/use-shopping-lists", () => ({
   useList: () => ({ data: { id: "list-1", name: "Mi lista semanal" } }),
 }));
 
-const useProductsMock = vi.fn();
+const useProductsInfiniteMock = vi.fn();
 vi.mock("@/features/catalog/hooks/use-catalog", () => ({
-  useProducts: (opts: unknown) => useProductsMock(opts),
+  useProductsInfinite: (opts: unknown) => useProductsInfiniteMock(opts),
 }));
+
+// Shim legacy helpers que entregam items em {data:{items:[...]}} pra
+// o shape de infinite query {data:{pages:[{items:[...]}]}}.
+function mockInfinite(items: ReturnType<typeof fakeProduct>[]) {
+  return {
+    data: { pages: [{ items }] },
+    isLoading: false,
+    fetchNextPage: vi.fn(),
+    hasNextPage: false,
+    isFetchingNextPage: false,
+  };
+}
 
 function fakeProduct(
   id: string,
@@ -64,21 +76,35 @@ function fakeProduct(
   };
 }
 
+// Sprint 272 (C6 ADR 0086): IntersectionObserver é injetado pelo picker
+// pro sentinel do infinite scroll. jsdom não tem polyfill nativo.
+class NoopIntersectionObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  takeRecords() {
+    return [] as IntersectionObserverEntry[];
+  }
+  root = null;
+  rootMargin = "";
+  thresholds: readonly number[] = [];
+}
+
 describe("AddProductModal (Sprint 238 #3 fotos + #4 tap-detalhe)", () => {
   beforeEach(() => {
     routerPush.mockReset();
     addMutate.mockReset();
-    useProductsMock.mockReset();
+    useProductsInfiniteMock.mockReset();
     toastSuccess.mockReset();
+    (globalThis as unknown as {
+      IntersectionObserver: typeof NoopIntersectionObserver;
+    }).IntersectionObserver = NoopIntersectionObserver;
   });
 
   it("S238 #3: produto com imageUrl renderiza Image (fallback só quando null)", () => {
-    useProductsMock.mockReturnValue({
-      data: {
-        items: [fakeProduct("p1", "Leche entera 1L", "https://cdn/l.jpg")],
-      },
-      isLoading: false,
-    });
+    useProductsInfiniteMock.mockReturnValue(
+      mockInfinite([fakeProduct("p1", "Leche entera 1L", "https://cdn/l.jpg")]),
+    );
     const { container } = renderWithProviders(
       <AddProductModal listId="list-1" open={true} onClose={vi.fn()} />,
     );
@@ -90,10 +116,9 @@ describe("AddProductModal (Sprint 238 #3 fotos + #4 tap-detalhe)", () => {
   });
 
   it("S238 #3: imageUrl null renderiza ProductImage fallback (role=img + aria-label)", () => {
-    useProductsMock.mockReturnValue({
-      data: { items: [fakeProduct("p2", "Producto sin foto", null)] },
-      isLoading: false,
-    });
+    useProductsInfiniteMock.mockReturnValue(
+      mockInfinite([fakeProduct("p2", "Producto sin foto", null)]),
+    );
     const { getAllByRole, container } = renderWithProviders(
       <AddProductModal listId="list-1" open={true} onClose={vi.fn()} />,
     );
@@ -104,10 +129,9 @@ describe("AddProductModal (Sprint 238 #3 fotos + #4 tap-detalhe)", () => {
   });
 
   it("S238 #4: tap/click no card chama onClose e empurra /produto/:id", () => {
-    useProductsMock.mockReturnValue({
-      data: { items: [fakeProduct("p3", "Pan integral 500g", null)] },
-      isLoading: false,
-    });
+    useProductsInfiniteMock.mockReturnValue(
+      mockInfinite([fakeProduct("p3", "Pan integral 500g", null)]),
+    );
     const onClose = vi.fn();
     const { getByTestId } = renderWithProviders(
       <AddProductModal listId="list-1" open={true} onClose={onClose} />,
@@ -122,10 +146,9 @@ describe("AddProductModal (Sprint 238 #3 fotos + #4 tap-detalhe)", () => {
   });
 
   it("S238 #4: botão Add fica separado — clicar NÃO abre detalhe", () => {
-    useProductsMock.mockReturnValue({
-      data: { items: [fakeProduct("p4", "Yogur natural", null)] },
-      isLoading: false,
-    });
+    useProductsInfiniteMock.mockReturnValue(
+      mockInfinite([fakeProduct("p4", "Yogur natural", null)]),
+    );
     const onClose = vi.fn();
     const { getByTestId } = renderWithProviders(
       <AddProductModal listId="list-1" open={true} onClose={onClose} />,
@@ -143,10 +166,9 @@ describe("AddProductModal (Sprint 238 #3 fotos + #4 tap-detalhe)", () => {
   });
 
   it("S242 #5: onSuccess dispara toast success com product + list name + duration 3s", () => {
-    useProductsMock.mockReturnValue({
-      data: { items: [fakeProduct("p5", "Aceite oliva 1L", null)] },
-      isLoading: false,
-    });
+    useProductsInfiniteMock.mockReturnValue(
+      mockInfinite([fakeProduct("p5", "Aceite oliva 1L", null)]),
+    );
     const { getByTestId } = renderWithProviders(
       <AddProductModal listId="list-1" open={true} onClose={vi.fn()} />,
     );
@@ -166,7 +188,7 @@ describe("AddProductModal (Sprint 238 #3 fotos + #4 tap-detalhe)", () => {
   });
 
   it("open=false não renderiza nada", () => {
-    useProductsMock.mockReturnValue({ data: { items: [] }, isLoading: false });
+    useProductsInfiniteMock.mockReturnValue(mockInfinite([]));
     const { container } = renderWithProviders(
       <AddProductModal listId="list-1" open={false} onClose={vi.fn()} />,
     );
