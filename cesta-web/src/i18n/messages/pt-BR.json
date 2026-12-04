@@ -243,6 +243,8 @@
     "nutritionEmptyTitle": "Sem dados nutricionais",
     "nutritionEmptySubtitle": "Não há informação nutricional disponível para esses produtos",
     "nutritionEmptyCta": "Voltar para Preços",
+    "errorLoading": "Não foi possível carregar os produtos. Tente de novo.",
+    "retry": "Tentar de novo",
     "dietary": {
       "warning": "Não cumpre: {restrictions}"
     }

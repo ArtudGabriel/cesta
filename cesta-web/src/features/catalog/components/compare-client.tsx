@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Loader2, Plus, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -82,7 +82,7 @@ export function CompareClient({ initialIds, initialData }: CompareClientProps) {
   // degrade). Passar [] como initialData suprime o client refetch (staleTime
   // 5min). Omitimos initialData quando vazio pra deixar useCompare refetcha
   // client-side quando backend volta (ou mocks e2e respondem).
-  const { data, isPending } = useCompare(ids, {
+  const { data, isPending, isError, refetch, isFetching } = useCompare(ids, {
     initialData:
       initialData.length > 0 && ids.join(",") === initialIds.join(",")
         ? initialData
@@ -170,6 +170,37 @@ export function CompareClient({ initialIds, initialData }: CompareClientProps) {
             count={ids.length}
             onAdd={() => setSheetOpen(true)}
           />
+        ) : isError && !data ? (
+          // Sprint 271 (ADR 0084): compare fetch falhou e sem dados em cache.
+          // Antes a UI mostrava grid vazio ("1º item não aparece") enquanto
+          // o store mantinha os IDs → chip "ya agregado" aparecia pro user,
+          // criando ghost. Agora mostra erro explícito + retry.
+          <div
+            className="flex min-h-[40vh] flex-col items-center justify-center gap-3 px-6 text-center"
+            role="alert"
+            data-testid="compare-error"
+          >
+            <AlertCircle className="h-8 w-8 text-red-500" aria-hidden="true" />
+            <p className="text-sm text-neutral-700">
+              {t("errorLoading")}
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void refetch()}
+              disabled={isFetching}
+              data-testid="compare-retry-btn"
+            >
+              <RefreshCw
+                className={cn(
+                  "h-4 w-4",
+                  isFetching && "animate-spin",
+                )}
+                aria-hidden="true"
+              />
+              {t("retry")}
+            </Button>
+          </div>
         ) : isPending ? (
           <div className="flex min-h-[40vh] items-center justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-cesta-green" />

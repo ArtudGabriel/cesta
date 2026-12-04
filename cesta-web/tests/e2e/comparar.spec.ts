@@ -287,6 +287,68 @@ test.describe("Comparar flows (route interception)", () => {
     await expect(sameCellOfEquiv).toHaveAttribute("data-state", "none");
   });
 
+  test("(g) S271 — /comparar 503 mostra estado de erro + retry visível", async ({
+    page,
+  }) => {
+    // S271 ADR 0084: Render OOM 2026-12-04 estourou 503 em /products/compare
+    // → antes a UI mostrava grid vazio (ids no store → chip "ya agregado" MAS
+    // 0 cards). Agora mostra erro explícito + botão retry. Depois do retry
+    // bem-sucedido, o grid renderiza normalmente.
+    let callCount = 0;
+    await page.route("**/products/compare*", async (route) => {
+      callCount += 1;
+      if (callCount < 4) {
+        // 3 primeiras chamadas = 503 (react-query retry default + manual).
+        await fulfillJson(route, 503, {
+          message: "Service Unavailable",
+          errorCode: "UPSTREAM_UNAVAILABLE",
+        });
+      } else {
+        const p1 = product("prod-1", "Leche Entera 1L", [
+          price("mercadona", "Mercadona", 1.1),
+        ]);
+        const p2 = product("prod-2", "Leche Desnatada 1L", [
+          price("mercadona", "Mercadona", 1.15),
+        ]);
+        await fulfillJson(route, 200, envelope([p1, p2]));
+      }
+    });
+    await page.route("**/supermarkets*", async (route) => {
+      await fulfillJson(
+        route,
+        200,
+        envelope([
+          {
+            id: "sm-mercadona",
+            slug: "mercadona",
+            name: "Mercadona",
+            color: null,
+            logoUrl: null,
+            website: null,
+            isActive: true,
+            order: 0,
+          },
+        ]),
+      );
+    });
+
+    await page.goto("/comparar?products=prod-1,prod-2");
+
+    // React Query faz 3 retries com backoff; estado de erro aparece após.
+    const errorBlock = page.getByTestId("compare-error");
+    await expect(errorBlock).toBeVisible({ timeout: 20_000 });
+    await expect(errorBlock).toHaveAttribute("role", "alert");
+
+    // Botão retry visível e clicável.
+    const retryBtn = page.getByTestId("compare-retry-btn");
+    await expect(retryBtn).toBeVisible();
+    await retryBtn.click();
+
+    // 4ª chamada responde 200 — grid renderiza.
+    const matrixRadio = page.getByRole("radio", { name: /^tabla$/i });
+    await expect(matrixRadio).toBeVisible({ timeout: 15_000 });
+  });
+
   test("(e) /comparar?products=X (single id) → empty state, no infinite spinner (S215)", async ({
     page,
   }) => {

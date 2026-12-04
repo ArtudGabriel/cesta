@@ -1,16 +1,13 @@
-import { getQueueToken } from '@nestjs/bullmq';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { Queue } from 'bullmq';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 import { join } from 'path';
 import { AppModule } from './app.module';
-import { CATALOG_SYNC_QUEUE } from './modules/catalog-sync/catalog-sync.processor';
 import {
   buildVercelPreviewRegex,
   isAllowedOrigin,
@@ -96,79 +93,18 @@ async function bootstrap(): Promise<void> {
   const logger = new Logger('Bootstrap');
   logger.log(`Cesta API rodando em porta ${port}`);
 
-  // Sprint 110: populate inicial do catálogo via queue, pós-listen() pra
-  // nunca travar port scan do Render.
-  // Sprint 111: queue.waitUntilReady() do BullMQ não tem timeout nativo; no
-  // cold start do Upstash Redis a Promise ficava pending indefinido e o
-  // Render matava o container por healthcheck timeout → restart loop. Agora
-  // envolvemos em Promise.race com 30s timeout; se Redis não liga, logamos
-  // warn e SKIP enqueue (app segue em listening).
-  // Sprint 187 (nit S109 P3): parse robusta do flag — aceita 'true', 'TRUE',
-  // '1', com trailing/leading whitespace. Strict === 'true' silenciava no-op
-  // em misconfig ops (variação de case / espaço no dashboard).
+  // Sprint 271 (ADR 0082): bootstrap-sync REMOVIDO. Anterior enfileirava 4
+  // adapters (mercadona/dia/lidl/aldi) em paralelo a cada boot. Processor
+  // concurrency=3 + ~3000 raw products por adapter estourou Render 512Mi →
+  // OOM loop (3× oomKilled 15:43-15:46Z 2026-12-04, user hit 503 na lista +
+  // comparar + desloga). Crons noturnos (@nestjs/schedule 03-07 CET,
+  // staggered) são fonte única da verdade pro refresh do catálogo. Primeiro
+  // boot seed = `npm run sync:<slug>` manual.
   const autoSyncFlag = (process.env.AUTO_SYNC_ON_BOOT ?? '').trim().toLowerCase();
   if (autoSyncFlag === 'true' || autoSyncFlag === '1') {
-    const REDIS_READY_TIMEOUT_MS = 30_000;
-    // Sprint 119: expande bootstrap pra múltiplos adapters.
-    // Sprint 121: pivot default para 'mercadona,dia' — Carrefour removido do
-    // default por Akamai 403 persistente (S120 warmup+cookie não bypass JS
-    // challenge). Carrefour volta via Puppeteer em sprint futuro. DIA tem
-    // menos proteção anti-bot. Env `AUTO_SYNC_ON_BOOT_SLUGS` override opcional.
-    // Sprint 130: disable Puppeteer slugs (carrefour, alcampo, eroski) por
-    // OOM confirmado Render free tier 512MB (event server_failed oomKilled
-    // 2026-11-19 22:49:24Z). Chromium headless ~300MB + Node heap ~150MB
-    // estoura margem. Default agora é 4 adapters leves (politeFetch/Cheerio
-    // ~50MB). Puppeteer adapters permanecem no repo mas não bootam auto —
-    // reabilitar via `AUTO_SYNC_ON_BOOT_SLUGS` override em Pro plan OR
-    // migração pra servidor maior.
-    const slugs = (
-      process.env.AUTO_SYNC_ON_BOOT_SLUGS ?? 'mercadona,dia,lidl,aldi'
-    )
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-    logger.log(
-      `AUTO_SYNC_ON_BOOT=true → waiting Redis ready (timeout 30s) for slugs=[${slugs.join(',')}]...`,
+    logger.warn(
+      'AUTO_SYNC_ON_BOOT=true ignorado (S271 ADR 0082): bootstrap-sync removido para evitar OOM Render 512Mi. Use crons noturnos (03-07 CET) ou `npm run sync:<slug>`.',
     );
-    // Sprint 187 (nit S111 P3): captura handle + clearTimeout no winner. Antes
-    // o setTimeout continuava agendado 30s mesmo após waitUntilReady vencer a
-    // race, mantendo o event loop vivo e atrasando graceful shutdown.
-    let timeoutHandle: NodeJS.Timeout | undefined;
-    try {
-      const queue = app.get<Queue>(getQueueToken(CATALOG_SYNC_QUEUE));
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timeoutHandle = setTimeout(
-          () =>
-            reject(
-              new Error(
-                `Redis waitUntilReady timeout ${REDIS_READY_TIMEOUT_MS}ms`,
-              ),
-            ),
-          REDIS_READY_TIMEOUT_MS,
-        );
-      });
-      await Promise.race([queue.waitUntilReady(), timeoutPromise]);
-      if (timeoutHandle) clearTimeout(timeoutHandle);
-      for (const slug of slugs) {
-        try {
-          await queue.add(
-            'bootstrap-sync',
-            { supermarketSlug: slug },
-            // Sprint 115: sem jobId (dedup silencioso BullMQ bloqueava reruns).
-            // removeOnComplete:10 mantém backlog enxuto.
-            { removeOnComplete: 10, removeOnFail: 10 },
-          );
-          logger.log(`bootstrap-sync ${slug} enqueued`);
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          logger.warn(`bootstrap-sync ${slug} skip: ${message}`);
-        }
-      }
-    } catch (err) {
-      if (timeoutHandle) clearTimeout(timeoutHandle);
-      const message = err instanceof Error ? err.message : String(err);
-      logger.warn(`AUTO_SYNC_ON_BOOT skip enqueue: ${message}`);
-    }
   }
 }
 

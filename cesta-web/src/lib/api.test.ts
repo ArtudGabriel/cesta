@@ -4,7 +4,13 @@ import {
   AxiosHeaders,
   type InternalAxiosRequestConfig,
 } from "axios";
-import { CLIENT_API_BASE_URL, api, refreshAccessToken, shouldRetryOnNetworkError } from "./api";
+import {
+  CLIENT_API_BASE_URL,
+  UpstreamUnavailableError,
+  api,
+  refreshAccessToken,
+  shouldRetryOnNetworkError,
+} from "./api";
 
 function makeConfig(
   partial: Partial<InternalAxiosRequestConfig> & { _networkRetried?: boolean },
@@ -160,6 +166,53 @@ describe("refreshAccessToken (Sprint 87 singleflight)", () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(results).toEqual([null, null]);
+  });
+
+  // Sprint 271 (ADR 0083): 5xx no /auth/refresh é falha de infra, não de
+  // sessão. Deve lançar UpstreamUnavailableError pra que o interceptor
+  // preserve o access token e o user permaneça logado quando a API volta.
+  it("503 lança UpstreamUnavailableError (não limpa sessão) — S271 ADR 0083", async () => {
+    const fetchSpy = vi.fn(async () => ({
+      ok: false,
+      status: 503,
+      json: async () => ({}),
+    }));
+    vi.stubGlobal("fetch", fetchSpy);
+    await expect(refreshAccessToken()).rejects.toBeInstanceOf(
+      UpstreamUnavailableError,
+    );
+  });
+
+  it("500 lança UpstreamUnavailableError — S271 ADR 0083", async () => {
+    const fetchSpy = vi.fn(async () => ({
+      ok: false,
+      status: 500,
+      json: async () => ({}),
+    }));
+    vi.stubGlobal("fetch", fetchSpy);
+    await expect(refreshAccessToken()).rejects.toBeInstanceOf(
+      UpstreamUnavailableError,
+    );
+  });
+
+  it("network fail lança UpstreamUnavailableError com status 0 — S271 ADR 0083", async () => {
+    const fetchSpy = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    await expect(refreshAccessToken()).rejects.toBeInstanceOf(
+      UpstreamUnavailableError,
+    );
+  });
+
+  it("401 ainda retorna null (sessão realmente inválida) — S271 ADR 0083", async () => {
+    const fetchSpy = vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({}),
+    }));
+    vi.stubGlobal("fetch", fetchSpy);
+    expect(await refreshAccessToken()).toBeNull();
   });
 
   it("promise é liberada após conclusão: segundo ciclo dispara novo fetch", async () => {
