@@ -1,18 +1,36 @@
 #!/usr/bin/env node
 /**
  * Sprint 273 (D11 ADR 0088) — enriquecimento nutricional via Open Food Facts.
+ * Sprint 274 (ADR 0090) — drenagem prod + coverage per-super.
  *
  * Uso:
  *   node scripts/enrich-nutrition-off.mjs                # dry-run limit=200
  *   node scripts/enrich-nutrition-off.mjs --limit=50     # dry-run limit=50
- *   node scripts/enrich-nutrition-off.mjs --apply        # grava (Boss only)
+ *   node scripts/enrich-nutrition-off.mjs --apply        # grava (Dev autorizado
+ *                                                         [[feedback-image-enrichment-no-ok]])
  *   node scripts/enrich-nutrition-off.mjs --coverage     # só snapshot, zero fetch
  *
- * Padrão [[feedback-dryrun-dev-apply-boss]]: dry-run = Dev; --apply = Boss OK user.
+ * Padrão [[feedback-image-enrichment-no-ok]]: enriquecimento nutricional
+ * entra na mesma categoria de fotos — Dev roda --apply sem OK Boss/user.
+ *
+ * Coverage snapshot (S274): inclui `perSuper[]` com totalCanonicalActive,
+ * withNutrition, pct por supermarket. Produto conta em cada super onde
+ * tem price disponível (não deduplicado entre supers).
+ *
  * Script conecta direto no Prisma Client; não precisa server rodando.
  */
 
-import { PrismaClient } from '@prisma/client';
+// S274: usa createRequire pra resolver @prisma/client via cesta-api/node_modules
+// (padrão herdado dos scripts audit-* — repo root não tem node_modules).
+import { createRequire } from 'node:module';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const require_ = createRequire(
+  resolve(__dirname, '..', 'cesta-api', 'package.json'),
+);
+const { PrismaClient } = require_('@prisma/client');
 
 const OFF_BASE = 'https://world.openfoodfacts.org/api/v2/product';
 const OFF_TIMEOUT_MS = 10_000;
@@ -97,6 +115,64 @@ async function coverageSnapshot(prisma) {
     ]);
   const pct = total > 0 ? (withNutrition / total) * 100 : 0;
   const pctOfEan = withEan > 0 ? (withNutritionAndEan / withEan) * 100 : 0;
+
+  // Sprint 274: per-supermarket breakdown. Mesmo filtro base (canonical
+  // ativo), mas conta via join ProductPrice → Supermarket. Produto conta
+  // em cada super onde tem price disponível (deduplicado por product+super).
+  // Supermarket model não tem deletedAt/isActive no Prisma Client
+  // (schema sem soft-delete nem flag). Super "inativo" é detectado via zero
+  // prices disponíveis — contagem per-super naturalmente retorna 0.
+  const supers = await prisma.supermarket.findMany({
+    select: { id: true, slug: true, name: true },
+    orderBy: { slug: 'asc' },
+  });
+  const perSuper = [];
+  for (const s of supers) {
+    const supFilter = {
+      ...baseFilter,
+      prices: {
+        some: {
+          supermarketId: s.id,
+          isAvailable: true,
+          deletedAt: null,
+        },
+      },
+    };
+    const [sTotal, sWithNutrition, sWithEan] = await Promise.all([
+      prisma.product.count({ where: supFilter }),
+      prisma.product.count({
+        where: { ...supFilter, calories: { not: null } },
+      }),
+      prisma.product.count({
+        where: { ...supFilter, ean: { not: null } },
+      }),
+    ]);
+    perSuper.push({
+      slug: s.slug,
+      name: s.name,
+      total: sTotal,
+      withNutrition: sWithNutrition,
+      withEan: sWithEan,
+      pct: sTotal > 0 ? Number(((sWithNutrition / sTotal) * 100).toFixed(2)) : 0,
+      pctOfEan:
+        sWithEan > 0
+          ? Number(
+              (
+                (await prisma.product.count({
+                  where: {
+                    ...supFilter,
+                    ean: { not: null },
+                    calories: { not: null },
+                  },
+                }) /
+                  sWithEan) *
+                100
+              ).toFixed(2),
+            )
+          : 0,
+    });
+  }
+
   return {
     totalCanonicalActive: total,
     withNutrition,
@@ -104,6 +180,7 @@ async function coverageSnapshot(prisma) {
     withNutritionAndEan,
     pct: Number(pct.toFixed(2)),
     pctOfEan: Number(pctOfEan.toFixed(2)),
+    perSuper,
   };
 }
 
