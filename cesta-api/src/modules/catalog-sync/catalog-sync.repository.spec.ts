@@ -173,3 +173,65 @@ describe('CatalogSyncRepository.findProductBySourceListing (Sprint 252 ADR 0056)
     expect(result).toBeNull();
   });
 });
+
+describe('CatalogSyncRepository.updateRun (Sprint 267)', () => {
+  let repo: CatalogSyncRepository;
+  let prisma: {
+    syncRun: {
+      update: jest.Mock;
+    };
+  };
+
+  beforeEach(() => {
+    prisma = {
+      syncRun: {
+        update: jest.fn().mockResolvedValue({ id: 'run-1' }),
+      },
+    };
+    repo = new CatalogSyncRepository(prisma as unknown as PrismaService);
+  });
+
+  it('S267 filtra itemsMergedCanonical do payload Prisma (schema sem column)', async () => {
+    await repo.updateRun('run-1', {
+      status: 'success',
+      itemsProcessed: 100,
+      itemsCreated: 5,
+      itemsUpdated: 95,
+      itemsCandidate: 0,
+      itemsFailed: 0,
+      itemsMergedCanonical: 3,
+      errorMessage: null,
+      finishedAt: new Date('2026-12-04T05:00:00Z'),
+    });
+    const call = prisma.syncRun.update.mock.calls[0]?.[0];
+    expect(call).toBeDefined();
+    expect(call.where).toEqual({ id: 'run-1' });
+    expect(call.data).toEqual({
+      status: 'success',
+      itemsProcessed: 100,
+      itemsCreated: 5,
+      itemsUpdated: 95,
+      itemsCandidate: 0,
+      itemsFailed: 0,
+      errorMessage: null,
+      finishedAt: new Date('2026-12-04T05:00:00Z'),
+    });
+    expect(call.data).not.toHaveProperty('itemsMergedCanonical');
+  });
+
+  it('S267 payload sem itemsMergedCanonical passa-through intacto', async () => {
+    await repo.updateRun('run-2', {
+      status: 'failed',
+      errorMessage: 'adapter block',
+      finishedAt: new Date('2026-12-04T05:00:00Z'),
+    });
+    expect(prisma.syncRun.update).toHaveBeenCalledWith({
+      where: { id: 'run-2' },
+      data: {
+        status: 'failed',
+        errorMessage: 'adapter block',
+        finishedAt: new Date('2026-12-04T05:00:00Z'),
+      },
+    });
+  });
+});
