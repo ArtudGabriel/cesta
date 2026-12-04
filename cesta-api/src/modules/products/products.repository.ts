@@ -133,6 +133,95 @@ export class ProductsRepository {
   }
 
   /**
+   * Sprint 265-1 (ADR 0075) — pg_trgm fallback pra listagem principal.
+   * Quando `findMany` retorna zero com query de busca (typo tipo "lecge"),
+   * service chama esse método pra tentar `word_similarity > 0.3`.
+   * Reusa mesmo scoring + boost rules do findSuggestions (S180+S182+S185+S187).
+   */
+  async findFuzzyProducts(
+    q: string,
+    limit: number,
+  ): Promise<ProductWithPrices[]> {
+    const query = q.trim();
+    if (query.length < 3) return [];
+    const take = Math.min(limit, 40);
+    // Mesmo raw query que findSuggestions trgm fallback · copiado pra
+    // mantê-los decoupled (suggest tem cheapest price rank; listagem
+    // usa order similarity + boost direto).
+    const trgmIds = await this.prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT "id"
+      FROM "products"
+      WHERE "deleted_at" IS NULL
+        AND "canonical_product_id" IS NULL
+        AND (
+          EXISTS (
+            SELECT 1 FROM "product_prices" pp
+            WHERE pp."product_id" = "products"."id"
+              AND pp."is_available" = true
+              AND pp."deleted_at" IS NULL
+          )
+          OR EXISTS (
+            SELECT 1 FROM "products" d
+            JOIN "product_prices" pp ON pp."product_id" = d."id"
+            WHERE d."canonical_product_id" = "products"."id"
+              AND d."deleted_at" IS NULL
+              AND pp."is_available" = true
+              AND pp."deleted_at" IS NULL
+          )
+        )
+        AND (
+          word_similarity(${query}, "name") > 0.3
+          OR ("brand" IS NOT NULL AND word_similarity(${query}, "brand") > 0.3)
+        )
+      ORDER BY (
+        GREATEST(
+          word_similarity(${query}, "name"),
+          COALESCE(word_similarity(${query}, "brand"), 0)
+        )
+        + LEAST(
+            CASE
+              WHEN LOWER("name") LIKE LOWER(${query}) || '%'
+                OR LOWER("name") ~ ('(^|\s)' || LOWER(${query}))
+              THEN 0.3
+              ELSE 0
+            END
+            + CASE
+                WHEN word_similarity(${query}, SPLIT_PART("name", ' ', 1)) >= 0.5
+                THEN 0.3
+                ELSE 0
+              END
+            + CASE
+                WHEN LEFT(LOWER(SPLIT_PART("name", ' ', 1)), 3) = LEFT(LOWER(${query}), 3)
+                  AND ABS(char_length(SPLIT_PART("name", ' ', 1)) - char_length(${query})) <= 1
+                THEN 0.3
+                ELSE 0
+              END
+          , 1.0)
+      ) DESC,
+      char_length("name") ASC,
+      "name" ASC
+      LIMIT ${take}
+    `;
+    if (trgmIds.length === 0) return [];
+    const ids = trgmIds.map((r) => r.id);
+    const products = await this.prisma.product.findMany({
+      where: { id: { in: ids }, deletedAt: null },
+      include: CANONICAL_INCLUDE,
+    });
+    // Preserva ordem similarity DESC do raw.
+    const byId = new Map(
+      (products as ProductWithPrices[]).map((p) => [p.id, p]),
+    );
+    const ordered: ProductWithPrices[] = [];
+    for (const id of ids) {
+      const p = byId.get(id);
+      if (p) ordered.push(p);
+    }
+    await this.attachEquivalentMeta(ordered);
+    return ordered;
+  }
+
+  /**
    * Sprint 244 (ADR 0044): se `id` é child (canonicalProductId != null),
    * resolve ao canonical. Retorna o canonical com `duplicates[]` loaded
    * pra agregação no DTO. Null quando id não existe ou canonical foi

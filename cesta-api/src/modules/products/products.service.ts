@@ -47,6 +47,36 @@ export class ProductsService {
     return this.findManyWithPostProcess(filters, hasSearch);
   }
 
+  /**
+   * Sprint 265-1 (ADR 0075): fuzzy fallback via pg_trgm quando listagem
+   * retorna zero com query de busca. Retorna items (já ordenados por
+   * word_similarity desc + boost rules S180+) mais flag `fuzzyFallback`
+   * no response pra frontend exibir banner "Resultados similares a X".
+   */
+  private async fuzzyFallback(
+    filters: ProductFiltersDto,
+    searchQuery: string,
+  ): Promise<{
+    items: ProductResponseDto[];
+    total: number;
+    page: number;
+    limit: number;
+    fuzzyFallback: true;
+    fuzzyQuery: string;
+  } | null> {
+    if (searchQuery.length < 3) return null;
+    const rows = await this.repo.findFuzzyProducts(searchQuery, filters.limit);
+    if (rows.length === 0) return null;
+    return {
+      items: rows.map(ProductResponseDto.fromEntity),
+      total: rows.length,
+      page: filters.page,
+      limit: filters.limit,
+      fuzzyFallback: true,
+      fuzzyQuery: searchQuery,
+    };
+  }
+
   private async findManyWithPostProcess(
     filters: ProductFiltersDto,
     searchQuery: string | null,
@@ -98,6 +128,17 @@ export class ProductsService {
     const skip = filters.skip ?? 0;
     const limit = filters.limit;
     const sliced = mapped.slice(skip, skip + limit);
+
+    // Sprint 265-1 (ADR 0075): fuzzy fallback trigger — zero resultados
+    // pós ranking + search não-vazia = provavelmente typo ("lecge" ↔
+    // "leche"). Dispara pg_trgm fallback via word_similarity > 0.3 e
+    // retorna items marcados com `fuzzyFallback: true` pra UI indicar.
+    // Checa filteredTotal (não sliced) pra ignorar casos de paginação
+    // válida com página>1 que possam retornar sliced vazio.
+    if (filteredTotal === 0 && searchQuery) {
+      const fallback = await this.fuzzyFallback(filters, searchQuery);
+      if (fallback) return fallback;
+    }
 
     return {
       items: sliced,
