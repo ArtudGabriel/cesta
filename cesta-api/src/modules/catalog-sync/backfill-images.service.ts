@@ -151,7 +151,12 @@ export class BackfillImagesService {
     productId: string,
     sourceUrl: string,
   ): Promise<'uploaded' | 'errored'> {
-    this.logger.log(`download → ${productId} src=${sourceUrl}`);
+    // S269b (ADR 0089): log per-produto downgradeado pra debug — reduz
+    // bandwidth Render log drain em runs de centenas/milhares de produtos
+    // (baseline 25MB/h observado ADR 0081). Logger.debug suprimido no
+    // perfil padrão NestJS prod; habilitar via LOG_LEVELS se precisar
+    // troubleshoot individual.
+    this.logger.debug(`download → ${productId} src=${sourceUrl}`);
     const dl = await this.downloadBytes(sourceUrl);
     if (!dl.bytes) {
       this.logger.warn(`download fail → ${productId} reason=${dl.reason}`);
@@ -171,7 +176,8 @@ export class BackfillImagesService {
         extension: ext,
       });
       await this.repo.updateImageUrl(productId, url);
-      this.logger.log(`upload ok → ${productId} url=${url}`);
+      // S269b (ADR 0089): log per-produto debug — ver nota em `download →`.
+      this.logger.debug(`upload ok → ${productId} url=${url}`);
       return 'uploaded';
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

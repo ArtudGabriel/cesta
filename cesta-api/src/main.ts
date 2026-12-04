@@ -97,9 +97,10 @@ async function bootstrap(): Promise<void> {
   // adapters (mercadona/dia/lidl/aldi) em paralelo a cada boot. Processor
   // concurrency=3 + ~3000 raw products por adapter estourou Render 512Mi →
   // OOM loop (3× oomKilled 15:43-15:46Z 2026-12-04, user hit 503 na lista +
-  // comparar + desloga). Crons noturnos (@nestjs/schedule 03-07 CET,
-  // staggered) são fonte única da verdade pro refresh do catálogo. Primeiro
-  // boot seed = `npm run sync:<slug>` manual.
+  // comparar + desloga). Sprint 269b (ADR 0089): master cron noturno 03:00
+  // CET enfileira os 5 slugs diários serial (concurrency=1); Froiz semanal
+  // terça 06:00 CET. Fonte única pro refresh do catálogo. Primeiro boot
+  // seed = `npm run sync:<slug>` manual.
   const autoSyncFlag = (process.env.AUTO_SYNC_ON_BOOT ?? '').trim().toLowerCase();
   if (autoSyncFlag === 'true' || autoSyncFlag === '1') {
     logger.warn(
