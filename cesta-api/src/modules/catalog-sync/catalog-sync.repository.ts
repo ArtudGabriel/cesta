@@ -323,6 +323,14 @@ export class CatalogSyncRepository {
     });
   }
 
+  // Sprint 267 (ADR 0078): aceita `itemsMergedCanonical` no shape mas
+  // FILTRA do payload Prisma — campo existe em `SyncResult`/stats runtime
+  // (contabiliza EAN merges S228) mas NÃO está no schema (`sync_runs` só
+  // tem items_processed/created/updated/candidate/failed). Sem filter,
+  // Prisma lança PrismaClientValidationError "Unknown argument
+  // itemsMergedCanonical" a CADA sync (visto em prod 2026-12-01 05:14 e
+  // 2026-12-04 05:12 · todos syncs falham no update final). Catch no
+  // service tenta reaplicar com errorMessage recursivo → loop de falhas.
   updateRun(
     id: string,
     data: Partial<{
@@ -332,11 +340,17 @@ export class CatalogSyncRepository {
       itemsUpdated: number;
       itemsCandidate: number;
       itemsFailed: number;
+      itemsMergedCanonical: number;
       errorMessage: string | null;
       finishedAt: Date;
     }>,
   ): Promise<SyncRun> {
-    return this.prisma.syncRun.update({ where: { id }, data });
+    const {
+      itemsMergedCanonical: _ignored,
+      ...persisted
+    } = data;
+    void _ignored;
+    return this.prisma.syncRun.update({ where: { id }, data: persisted });
   }
 
   listRuns(supermarketSlug?: string, limit = 20) {
