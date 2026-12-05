@@ -2,16 +2,22 @@
 /**
  * Sprint 273 (D11 ADR 0088) — enriquecimento nutricional via Open Food Facts.
  * Sprint 274 (ADR 0090) — drenagem prod + coverage per-super.
+ * Sprint 277 (ADR 0094) — OFF name-search STRICT fallback pro EAN gap.
  *
  * Uso:
- *   node scripts/enrich-nutrition-off.mjs                # dry-run limit=200
- *   node scripts/enrich-nutrition-off.mjs --limit=50     # dry-run limit=50
- *   node scripts/enrich-nutrition-off.mjs --apply        # grava (Dev autorizado
- *                                                         [[feedback-image-enrichment-no-ok]])
- *   node scripts/enrich-nutrition-off.mjs --coverage     # só snapshot, zero fetch
+ *   node scripts/enrich-nutrition-off.mjs                        # dry-run EAN limit=200
+ *   node scripts/enrich-nutrition-off.mjs --limit=50             # dry-run EAN limit=50
+ *   node scripts/enrich-nutrition-off.mjs --apply                # grava EAN path (Dev autoriz.)
+ *   node scripts/enrich-nutrition-off.mjs --coverage             # só snapshot, zero fetch
+ *   node scripts/enrich-nutrition-off.mjs --name-search          # dry-run name-search sample=30
+ *   node scripts/enrich-nutrition-off.mjs --name-search --apply  # grava name-search (Boss OK)
  *
- * Padrão [[feedback-image-enrichment-no-ok]]: enriquecimento nutricional
- * entra na mesma categoria de fotos — Dev roda --apply sem OK Boss/user.
+ * Padrão [[feedback-image-enrichment-no-ok]]: EAN-path enriquecimento
+ * nutricional entra na mesma categoria de fotos — Dev roda --apply sem OK.
+ *
+ * EXCEÇÃO Sprint 277 (ADR 0094): `--name-search --apply` REQUER OK Boss.
+ * STRICT match reduz risco, mas dado saúde errado é pior que vazio.
+ * Boss confere sample dry-run antes de autorizar apply.
  *
  * Coverage snapshot (S274): inclui `perSuper[]` com totalCanonicalActive,
  * withNutrition, pct por supermarket. Produto conta em cada super onde
@@ -32,11 +38,24 @@ const require_ = createRequire(
 );
 const { PrismaClient } = require_('@prisma/client');
 
+// S277 AJUSTE Reviewer (#282): dedup inline matcher · importa compilado
+// `cesta-api/dist/src/modules/catalog-sync/utils/off-name-search.js`.
+// require_ root já é cesta-api/package.json · path relativo a cesta-api/.
+// Pré-condição: `cd cesta-api && npm run build` antes de rodar
+// --name-search. Mesma dep pattern que backfill-images-standalone.mjs.
+const { pickStrictMatch } = require_(
+  './dist/src/modules/catalog-sync/utils/off-name-search.js',
+);
+
 const OFF_BASE = 'https://world.openfoodfacts.org/api/v2/product';
+const OFF_SEARCH_BASE = 'https://world.openfoodfacts.org/cgi/search.pl';
 const OFF_TIMEOUT_MS = 10_000;
 const MIN_JITTER_MS = 500;
 const MAX_JITTER_MS = 1500;
 const IDENTIFIED_UA = 'Cesta/1.0 (contact: dev@usecesta.es) OFF-nutrition-enrich';
+// S277 AJUSTE Reviewer (#282): STRICT match helpers vêm do compilado
+// dist · zero duplicação de lógica. Spec em off-name-search.spec.ts
+// é a única fonte de verdade.
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -184,16 +203,143 @@ async function coverageSnapshot(prisma) {
   };
 }
 
+async function fetchOffSearch(brand, name) {
+  const terms = `${brand ?? ''} ${name}`.trim();
+  const params = new URLSearchParams({
+    search_terms: terms,
+    search_simple: '1',
+    action: 'process',
+    json: '1',
+    page_size: '10',
+  });
+  const url = `${OFF_SEARCH_BASE}?${params}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), OFF_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': IDENTIFIED_UA, Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function runNameSearch(prisma, { apply, sample }) {
+  console.log(
+    `\n=== Name-Search STRICT ${apply ? 'APPLY' : 'DRY-RUN'} (sample=${sample}) ===`,
+  );
+  if (apply) {
+    console.log(
+      '[WARN] --name-search --apply requer OK Boss (ADR 0094). STRICT match ≠ zero false-positive.',
+    );
+  }
+
+  // Candidatos: canonical ativos, sem calories, SEM EAN (gap S274 ADR 0090).
+  // Prioriza brand+packageSize populados (STRICT exige ambos).
+  const candidates = await prisma.product.findMany({
+    where: {
+      deletedAt: null,
+      canonicalProductId: null,
+      ean: null,
+      calories: null,
+      brand: { not: null },
+      packageSize: { not: null },
+      prices: { some: { isAvailable: true, deletedAt: null } },
+    },
+    select: {
+      id: true,
+      name: true,
+      brand: true,
+      packageSize: true,
+      packageUnit: true,
+    },
+    take: sample,
+    orderBy: { updatedAt: 'desc' },
+  });
+
+  console.log(`Candidatos: ${candidates.length}`);
+
+  const stats = { scanned: 0, searched: 0, matched: 0, updated: 0, errored: 0 };
+  const samples = [];
+
+  for (const p of candidates) {
+    stats.scanned += 1;
+    await sleep(randomInt(MIN_JITTER_MS, MAX_JITTER_MS));
+    const body = await fetchOffSearch(p.brand, p.name);
+    if (!body || !Array.isArray(body.products)) continue;
+    stats.searched += 1;
+    const match = pickStrictMatch(p, body.products);
+    if (!match) continue;
+    stats.matched += 1;
+    const mapped = mapOffToNutrition(match.match.nutriments);
+    if (!mapped) continue;
+    samples.push({
+      productId: p.id,
+      productName: p.name,
+      productBrand: p.brand,
+      productSize: `${p.packageSize} ${p.packageUnit}`,
+      offCode: match.match.code,
+      offName: match.match.product_name_es ?? match.match.product_name,
+      offBrand: match.match.brands,
+      offQuantity: match.match.quantity,
+      sizeDelta: match.score.sizeDelta,
+      mapped,
+    });
+    if (!apply) continue;
+    try {
+      await prisma.product.update({
+        where: { id: p.id },
+        data: {
+          calories: mapped.calories,
+          protein: mapped.protein,
+          carbs: mapped.carbs,
+          sugar: mapped.sugar,
+          fat: mapped.fat,
+          saturatedFat: mapped.saturatedFat,
+          fiber: mapped.fiber,
+          salt: mapped.salt,
+          nutritionPer: 100,
+        },
+      });
+      stats.updated += 1;
+    } catch (err) {
+      stats.errored += 1;
+      console.warn(`update ${p.id} erro: ${err.message ?? err}`);
+    }
+  }
+
+  console.log('\n=== Stats ===');
+  console.log(JSON.stringify(stats, null, 2));
+  console.log('\n=== Samples (Boss confere antes de --apply) ===');
+  console.log(JSON.stringify(samples, null, 2));
+
+  return { stats, samples };
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const apply = args.includes('--apply');
   const coverageOnly = args.includes('--coverage');
+  const nameSearch = args.includes('--name-search');
   const limitArg = args.find((a) => a.startsWith('--limit='));
+  const sampleArg = args.find((a) => a.startsWith('--sample='));
   const limit = limitArg
     ? Number.parseInt(limitArg.split('=')[1], 10)
     : 200;
+  const sample = sampleArg
+    ? Number.parseInt(sampleArg.split('=')[1], 10)
+    : 30;
   if (!Number.isFinite(limit) || limit <= 0 || limit > 5000) {
     console.error('limit deve estar entre 1 e 5000');
+    process.exit(1);
+  }
+  if (!Number.isFinite(sample) || sample <= 0 || sample > 500) {
+    console.error('sample deve estar entre 1 e 500');
     process.exit(1);
   }
 
@@ -203,6 +349,17 @@ async function main() {
     console.log('=== Coverage antes ===');
     console.log(JSON.stringify(before, null, 2));
     if (coverageOnly) return;
+
+    // S277 (ADR 0094): name-search STRICT mode (EAN gap fallback).
+    if (nameSearch) {
+      await runNameSearch(prisma, { apply, sample });
+      if (apply) {
+        const after = await coverageSnapshot(prisma);
+        console.log('\n=== Coverage depois ===');
+        console.log(JSON.stringify(after, null, 2));
+      }
+      return;
+    }
 
     const candidates = await prisma.product.findMany({
       where: {
