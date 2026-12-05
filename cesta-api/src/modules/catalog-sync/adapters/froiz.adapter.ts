@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as cheerio from 'cheerio';
+import { cfWorkerFetch } from '../utils/cf-worker-proxy';
 import { politeFetchRaw } from '../utils/polite-fetch';
 import { pickUserAgent } from '../utils/user-agents';
 import type {
@@ -120,11 +121,29 @@ export class FroizAdapter implements SupermarketAdapter {
   }
 
   private async loadCategoryUrls(): Promise<string[]> {
-    const xml = await this.bareFetch(SITEMAP_URL, 'application/xml, text/xml');
+    // Sprint 275 (ADR 0092 · spike): bareFetch primeiro (prod IP). Se
+    // sitemap vazio ou 403 (CDN block observed 2026-11-28+), fallback
+    // Cloudflare Worker fetch-proxy (edge IP residential-like · free tier
+    // 100k/dia). ScrapingBee ABANDONADO Boss 2026-12-05.
+    let xml = await this.bareFetch(SITEMAP_URL, 'application/xml, text/xml');
+    let source = 'bareFetch';
+    if (!xml || !xml.includes('<loc>')) {
+      const bee = await cfWorkerFetch(SITEMAP_URL, {
+        label: 'froiz-sitemap',
+        accept: 'application/xml, text/xml',
+        userAgent: this.ua,
+      });
+      if (bee && bee.includes('<loc>')) {
+        xml = bee;
+        source = 'cf-worker-proxy';
+        this.logger.log('Froiz: sitemap via CF Worker proxy (S275 ADR 0092)');
+      }
+    }
     if (!xml) {
-      this.logger.warn('Froiz: sitemap body null');
+      this.logger.warn('Froiz: sitemap body null (bareFetch + CF Worker)');
       return [];
     }
+    this.logger.log(`[Froiz sitemap] fonte=${source}`);
     const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
     const cats = locs.filter((u) => !u.includes('/product/'));
     const filtered = cats.filter((u) => {
@@ -177,11 +196,23 @@ export class FroizAdapter implements SupermarketAdapter {
         minJitterMs: 1000,
         maxJitterMs: 3000,
       });
-      if (result.status !== 200 || typeof result.body !== 'string') {
-        this.logger.warn(`Froiz fetch ${url} status=${result.status}`);
-        return null;
+      if (result.status === 200 && typeof result.body === 'string') {
+        return result.body;
       }
-      return result.body;
+      this.logger.warn(`Froiz fetch ${url} status=${result.status}`);
+      // Sprint 275 (ADR 0092 · spike): fallback CF Worker pra páginas
+      // category quando CDN block (403/5xx) do IP Render. Só tenta se
+      // env CF_WORKER_PROXY_URL/TOKEN configurado · caller ainda pode
+      // ser forwarded 403 do upstream via Worker (edge IP bloqueado).
+      const bee = await cfWorkerFetch(url, {
+        label: 'froiz-category',
+        accept: 'text/html,application/xhtml+xml',
+        userAgent: this.ua,
+      });
+      if (bee) {
+        this.logger.log(`Froiz fetch ${url} via CF Worker proxy`);
+      }
+      return bee;
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       this.logger.warn(`Froiz fetch ${url} erro: ${msg}`);
