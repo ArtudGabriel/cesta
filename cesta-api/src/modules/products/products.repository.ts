@@ -949,11 +949,19 @@ export class ProductsRepository {
       deletedAt: null,
     };
     // Sprint 147: supermarkets[] (multi) tem precedência sobre supermarket single.
+    // Sprint 270 (ADR 0091): super retired (isActive=false) não aparece em
+    // listagem pública. priceFilters.supermarket sempre exige isActive=true
+    // mesmo sem slug filter — single source of truth para "super ativo".
+    // Fix empírico: GET /products?supermarket=alcampo retornava 46 produtos
+    // com prices=[] porque buildWhere matcha pelo slug sem isActive; só o
+    // PRICE_INCLUDE filtrava isActive e esvaziava o array de prices.
+    const supermarketFilter: Prisma.SupermarketWhereInput = { isActive: true };
     if (filters.supermarkets && filters.supermarkets.length > 0) {
-      priceFilters.supermarket = { slug: { in: filters.supermarkets } };
+      supermarketFilter.slug = { in: filters.supermarkets };
     } else if (filters.supermarket) {
-      priceFilters.supermarket = { slug: filters.supermarket };
+      supermarketFilter.slug = filters.supermarket;
     }
+    priceFilters.supermarket = supermarketFilter;
     if (filters.onPromotion) priceFilters.onPromotion = true;
     // Preço range (inclusivo) sobre `currentPrice`.
     if (filters.minPrice !== undefined || filters.maxPrice !== undefined) {
