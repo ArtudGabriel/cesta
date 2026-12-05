@@ -66,7 +66,11 @@ export class FavoritesService {
             ),
             // Sprint 226 AJUSTE P1: OR coluna DB `isStale` + age-based
             // (cron falhou entre ciclos → coluna fica false mas idade > 48h).
-            isStale: resolveIsStale(cheapestRaw.dbIsStale, cheapestRaw.lastSyncedAt),
+            isStale: resolveIsStale(
+              cheapestRaw.dbIsStale,
+              cheapestRaw.lastSyncedAt,
+              cheapestRaw.supermarketSlug,
+            ),
           }
         : null;
       return {

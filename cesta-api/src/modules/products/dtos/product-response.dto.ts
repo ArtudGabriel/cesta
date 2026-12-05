@@ -16,6 +16,7 @@ import {
   NutriGrade,
   calculateNutriScore,
 } from '../../../common/utils/nutri-score';
+import { getStaleThresholdMsForSlug } from '../../catalog-sync/utils/supermarket-freshness';
 
 // Sprint 61: Nutri-Score oficial com variantes por categoria.
 // Mapping category.slug → variant Nutri-Score. Slugs não listados caem no
@@ -69,6 +70,11 @@ const STALE_THRESHOLD_MS = STALE_THRESHOLD_HOURS * 60 * 60 * 1000;
 //
 // Sem o (b), o badge não firava pra adapters que caíram entre dois ciclos
 // (bug reportado 2026-11-27 Froiz 3/3 lastSyncedAt 12d, coluna false).
+//
+// Sprint 278 (ADR 0095): threshold por slug (cadência cron). Froiz (weekly
+// 168h cycle) ganha 192h de tolerância pra evitar falsos stale no 2º-3º dia
+// pós-cron; diários mantém 48h. `thresholdMs` opcional override pra
+// backward-compat + testes.
 export function computeIsStale(
   lastSyncedAt: Date | string | null | undefined,
   nowMs: number = Date.now(),
@@ -86,8 +92,12 @@ export function computeIsStale(
 export function resolveIsStale(
   dbIsStale: boolean,
   lastSyncedAt: Date | string | null | undefined,
+  supermarketSlug?: string | null,
 ): boolean {
-  return dbIsStale || computeIsStale(lastSyncedAt);
+  const thresholdMs = supermarketSlug
+    ? getStaleThresholdMsForSlug(supermarketSlug)
+    : STALE_THRESHOLD_MS;
+  return dbIsStale || computeIsStale(lastSyncedAt, Date.now(), thresholdMs);
 }
 
 export class NutriScoreDto {
@@ -359,7 +369,7 @@ function mapPrice(
     onPromotion: p.onPromotion,
     previousPrice: p.previousPrice ? Number(p.previousPrice) : null,
     isAvailable: p.isAvailable,
-    isStale: resolveIsStale(p.isStale, p.lastSyncedAt),
+    isStale: resolveIsStale(p.isStale, p.lastSyncedAt, p.supermarket.slug),
     lastSyncedAt: p.lastSyncedAt,
     confidenceScore: Number(p.confidenceScore),
   };

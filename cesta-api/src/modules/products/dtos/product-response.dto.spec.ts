@@ -121,6 +121,44 @@ describe('resolveIsStale (Sprint 226 AJUSTE P1)', () => {
   it('timestamp null fallback -> true', () => {
     expect(resolveIsStale(false, null)).toBe(true);
   });
+
+  // Sprint 278 (ADR 0095): threshold por slug respeita cadência cron.
+  describe('S278: slug-aware threshold', () => {
+    const now = Date.now();
+    const fiveDaysAgo = new Date(now - 5 * 24 * HOUR_MS); // 120h
+    const sixDaysAgo = new Date(now - 6 * 24 * HOUR_MS); // 144h
+    const nineDaysAgo = new Date(now - 9 * 24 * HOUR_MS); // 216h
+
+    it('Froiz (weekly 192h): 5d old (120h) → NÃO stale (dentro cadência)', () => {
+      expect(resolveIsStale(false, fiveDaysAgo, 'froiz')).toBe(false);
+    });
+
+    it('Froiz: 6d old (144h) → NÃO stale (ainda <192h)', () => {
+      expect(resolveIsStale(false, sixDaysAgo, 'froiz')).toBe(false);
+    });
+
+    it('Froiz: 9d old (216h) → stale (>192h, cron falhou)', () => {
+      expect(resolveIsStale(false, nineDaysAgo, 'froiz')).toBe(true);
+    });
+
+    it('Mercadona (daily 48h): 5d old → stale (muito além do ciclo)', () => {
+      expect(resolveIsStale(false, fiveDaysAgo, 'mercadona')).toBe(true);
+    });
+
+    it('slug desconhecido → fallback threshold global 48h (default diário)', () => {
+      expect(resolveIsStale(false, fiveDaysAgo, 'nonexistent')).toBe(true);
+    });
+
+    it('slug omitido → preserva comportamento legado (threshold global)', () => {
+      // backward-compat: resolveIsStale sem slug usa STALE_THRESHOLD_MS do module.
+      expect(resolveIsStale(false, fiveDaysAgo)).toBe(true);
+    });
+
+    it('dbIsStale=true vence mesmo com slug weekly + timestamp fresco', () => {
+      const fresh = new Date(now - 10 * HOUR_MS);
+      expect(resolveIsStale(true, fresh, 'froiz')).toBe(true);
+    });
+  });
 });
 
 describe('parseStaleThresholdHours', () => {
