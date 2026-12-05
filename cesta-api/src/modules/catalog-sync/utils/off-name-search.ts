@@ -70,6 +70,54 @@ const STOPWORDS = new Set([
   'l',
 ]);
 
+// Sprint 277 AJUSTE 3 Reviewer (#282): qualificador só no OFF produzia
+// false-positive. Ex:
+//   "Leche semi" (produto) vs OFF "Leche semi SIN LACTOSA" (COM qualifier
+//   ausente no produto) → tokensMatch retornava TRUE (todos tokens produto
+//   presentes no OFF). Dado sem/com lactose inverte perfil nutricional.
+//   "Pan" vs OFF "Pan INTEGRAL" · "Coca-Cola" vs OFF "Coca-Cola ZERO" seguem
+//   mesmo padrão.
+// Fix: checagem simétrica — qualifier em um lado que falta no outro → reject.
+// Bias false-negative preservado (dado saúde errado pior que vazio).
+const SYMMETRIC_QUALIFIERS = new Set([
+  // Negação nutricional
+  'sin',
+  'con',
+  // Nutrientes (pareados com sin/con, OR standalone "zero lactosa")
+  'lactosa',
+  'azucar',
+  'azucares',
+  'gluten',
+  'sal',
+  'cafeina',
+  'grasa',
+  'grasas',
+  // Dietético / tipo
+  'zero',
+  'light',
+  'diet',
+  'integral',
+  'natural',
+  // Leite / lácteo
+  'entera',
+  'semi',
+  'semidesnatada',
+  'desnatada',
+  // Café
+  'descafeinado',
+  'desafeinado',
+  // Orgânico
+  'bio',
+  'eco',
+  'ecologico',
+  'organico',
+  // Preparação
+  'rallado',
+  'picado',
+  'molido',
+  'entero',
+]);
+
 /** Normaliza string: lowercase + sem acentos + espaços únicos. */
 export function normalize(s: string): string {
   return s
@@ -259,6 +307,14 @@ export function brandMatch(
  * Bias false-negative (perder match real) aceitável · false-positive
  * em dado de saúde inaceitável.
  *
+ * Sprint 277 AJUSTE 3 Reviewer (#282): qualificador só no OFF produzia
+ * false-positive residual pós AJUSTE 2. TODOS tokens produto estarem no OFF
+ * NÃO basta — OFF pode ter tokens extras que invertem o perfil:
+ *   "Leche semi" (produto) vs OFF "Leche semi SIN LACTOSA" → all-in passa.
+ *   "Pan" vs OFF "Pan INTEGRAL" · "Coca-Cola" vs OFF "Coca-Cola ZERO" idem.
+ * Fix: checagem simétrica via SYMMETRIC_QUALIFIERS — qualifier em um lado
+ * que falta no outro → reject.
+ *
  * `name_es` prioridade · fallback `name`.
  */
 export function tokensMatch(
@@ -268,16 +324,33 @@ export function tokensMatch(
 ): boolean {
   const tokens = significantTokens(productName, topN);
   if (tokens.length === 0) return false;
+  const normalizedProductName = normalize(productName);
   const offName = normalize(
     offProduct.product_name_es ?? offProduct.product_name ?? '',
   );
   if (!offName) return false;
-  return tokens.every((t) => {
+
+  // AJUSTE 2: TODOS tokens significativos do produto aparecem no OFF
+  // (word-boundary).
+  const allIn = tokens.every((t) => {
     // Escape regex metachars no token (números+letras do normalize NÃO
     // introduzem metachars, mas defensive).
     const safe = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(`\\b${safe}\\b`).test(offName);
   });
+  if (!allIn) return false;
+
+  // AJUSTE 3: checagem simétrica de qualificadores. Qualifier presente em
+  // um nome mas ausente no outro → reject. Set-based lookup O(|QUAL|) com
+  // tokens completos (não só top-N) nos dois lados.
+  const productWords = new Set(
+    normalizedProductName.split(' ').filter((w) => w.length >= 3),
+  );
+  const offWords = new Set(offName.split(' ').filter((w) => w.length >= 3));
+  for (const q of SYMMETRIC_QUALIFIERS) {
+    if (productWords.has(q) !== offWords.has(q)) return false;
+  }
+  return true;
 }
 
 /**

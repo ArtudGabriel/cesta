@@ -312,15 +312,77 @@ describe('tokensMatch', () => {
       ).toBe(true);
     });
 
-    it('topN explícito=3 ainda honrado (backward-compat caller legado)', () => {
+    it('topN explícito=3 + AJUSTE 3 simétrico ainda protege contra sin/con mismatch', () => {
       const off: OffSearchProduct = {
         product_name_es: 'Yogur natural Danone con azucar',
       };
-      // Caller passa topN=3 explicitamente → só top-3 checked → match
-      // (comportamento legado · usar com cuidado em dado sensível).
+      // Caller passa topN=3 (só yogur/natural/danone checados em all-in).
+      // Pré-AJUSTE 3 esse legacy caller aceitaria false-positive. Pós-AJUSTE
+      // 3: scan simétrico percorre nome completo · produto tem `sin`, OFF
+      // tem `con` · qualifier mismatch · reject. Dado saúde protegido mesmo
+      // com caller legado.
       expect(
         tokensMatch('Yogur natural Danone sin azucar', off, 3),
-      ).toBe(true);
+      ).toBe(false);
+    });
+  });
+
+  // S277 AJUSTE 3 Reviewer (#282): checagem simétrica de qualificadores.
+  // Qualifier só no OFF (produto não tem) passava pré-AJUSTE 3 porque
+  // all-in TRUE. Fix: SYMMETRIC_QUALIFIERS set · ausência em um lado =
+  // reject.
+  describe('S277 AJUSTE 3: qualificador simétrico (OFF extra → reject)', () => {
+    it('`Leche semi` NÃO casa OFF `Leche semi sin lactosa` (qualifier extra OFF)', () => {
+      // Produto tokens = [leche, semi] · OFF all-in TRUE pre-AJUSTE 3.
+      // Pós: OFF tem `sin` + `lactosa` qualifier · produto não → reject.
+      const off: OffSearchProduct = {
+        product_name_es: 'Leche semi sin lactosa 1L',
+      };
+      expect(tokensMatch('Leche semi', off)).toBe(false);
+    });
+
+    it('`Pan` NÃO casa OFF `Pan integral` (qualifier integral extra OFF)', () => {
+      const off: OffSearchProduct = {
+        product_name_es: 'Pan integral de centeno 500g',
+      };
+      expect(tokensMatch('Pan', off)).toBe(false);
+    });
+
+    it('`Coca-Cola` NÃO casa OFF `Coca-Cola zero` (qualifier zero extra OFF)', () => {
+      const off: OffSearchProduct = {
+        product_name_es: 'Coca-Cola zero azucares 330ml',
+      };
+      expect(tokensMatch('Coca-Cola', off)).toBe(false);
+    });
+
+    it('qualifier simétrico ambos lados → match (leche semi vs leche semi)', () => {
+      const off: OffSearchProduct = {
+        product_name_es: 'Leche semi desnatada Hacendado 1L',
+      };
+      // "semi" presente nos dois · "desnatada" extra no OFF reject porque
+      // é SYMMETRIC_QUALIFIER. Assert conservador com OFF mínimo.
+      const offMinimal: OffSearchProduct = {
+        product_name_es: 'Leche semi 1L',
+      };
+      expect(tokensMatch('Leche semi', offMinimal)).toBe(true);
+    });
+
+    it('qualifier só no produto → reject (produto `Pan integral` vs OFF `Pan`)', () => {
+      const off: OffSearchProduct = {
+        product_name_es: 'Pan de molde 500g',
+      };
+      // Produto all tokens: pan, integral. OFF tem "pan" mas não "integral".
+      // Já reject por all-in (integral ausente no OFF). AJUSTE 3 teste é
+      // simétrico redundante aqui mas garante cobertura.
+      expect(tokensMatch('Pan integral', off)).toBe(false);
+    });
+
+    it('caso benigno: `Yogur natural Danone` casa OFF `Yogur natural Danone 125g` (qualifier natural simétrico)', () => {
+      // Regressão AJUSTE 3: `natural` é qualifier presente nos dois · match.
+      const off: OffSearchProduct = {
+        product_name_es: 'Yogur natural Danone 125g',
+      };
+      expect(tokensMatch('Yogur natural Danone', off)).toBe(true);
     });
   });
 });

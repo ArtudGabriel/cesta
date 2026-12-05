@@ -81,8 +81,20 @@ Candidatos: canonical ativos, `ean=null`, `calories=null`, `brand!=null`,
 
 ## Verificação
 
-`off-name-search.spec.ts`: **48 pass · 0 fail** (10 novos AJUSTE 1 +
-9 novos AJUSTE 2):
+`off-name-search.spec.ts`: **54 pass · 0 fail** (10 novos AJUSTE 1 +
+9 novos AJUSTE 2 + 6 novos AJUSTE 3):
+
+### S277 AJUSTE 3 novos cases (6):
+- `tokensMatch`:
+  - `Leche semi` NÃO casa OFF `Leche semi sin lactosa` (qualifier extra OFF).
+  - `Pan` NÃO casa OFF `Pan integral` (qualifier integral extra OFF).
+  - `Coca-Cola` NÃO casa OFF `Coca-Cola zero` (qualifier zero extra OFF).
+  - qualifier simétrico ambos lados → match (leche semi vs leche semi).
+  - qualifier só no produto (Pan integral vs OFF Pan) → reject.
+  - regressão benigna: `Yogur natural Danone` casa OFF idem (natural simétrico).
+- Backward-compat `topN=3` caller legado atualizado · AJUSTE 3 simétrico
+  roda sobre nome completo · caller topN=3 agora também protegido contra
+  qualifier mismatch (sin/con).
 
 ### S277 AJUSTE 2 novos cases (9):
 - `tokensMatch`:
@@ -200,6 +212,28 @@ Reviewer Round 2 apontou 2 bugs remanescentes pós AJUSTE 1:
    Fix: `brandMatch` usa `\bproductBrand\b` regex word-boundary contra
    cada OFF token CSV. Exact equality preservada.
 
+## AJUSTE 3 Reviewer (commit 4 · 2026-12-05)
+
+Reviewer Round 3 apontou 1 bug remanescente pós AJUSTE 2:
+
+6. **Qualificador só no OFF (produto não tem) ainda passava**: all-in
+   TRUE quando TODOS tokens produto aparecem no OFF · mas OFF pode ter
+   tokens extras que invertem perfil nutricional. Casos empíricos:
+   - `Leche semi` (produto) vs OFF `Leche semi SIN LACTOSA` → match TRUE
+     falso-positivo (sem/com lactose inverte perfil).
+   - `Pan` vs OFF `Pan INTEGRAL` → match TRUE falso-positivo (integral ≠
+     refinado · perfil fibra/carb diferente).
+   - `Coca-Cola` vs OFF `Coca-Cola ZERO` → match TRUE falso-positivo
+     (zero açúcar · dado calorias inverso).
+   Mesmo com `sin`/`con` preservados (AJUSTE 1) e TODOS tokens produto
+   exigidos (AJUSTE 2), qualifier extra só no OFF não disparava reject.
+   Fix: `SYMMETRIC_QUALIFIERS` Set (sin, con, lactosa, azucar, gluten,
+   zero, light, integral, natural, entera/semi/desnatada, bio/eco,
+   descafeinado, etc.) · scan ambos lados · qualifier presente em um
+   mas ausente no outro → reject. Checagem é simétrica · false-negative
+   (perder match real por qualifier assimétrico) preferível · false-
+   positive em dado saúde inaceitável.
+
 ## Boss guards
 
 - STRICT match 3-way (brand+tokens+size) · zero false-positive tolerance.
@@ -209,6 +243,10 @@ Reviewer Round 2 apontou 2 bugs remanescentes pós AJUSTE 1:
   no fim do nome (sin azúcar, con lactosa, sin gluten) nunca caem fora.
 - `brandMatch` word-boundary · brands homônimas distintas (Dia vs
   Diamante) rejeitadas.
+- **Qualifier simétrico** · SYMMETRIC_QUALIFIERS set · assimetria em
+  qualquer lado (produto ou OFF) → reject. Protege "leche semi" vs
+  "leche semi sin lactosa", "pan" vs "pan integral", "coca" vs "coca
+  zero", dietético/orgânico/café/leite tipo.
 - Dry-run PRINT samples JSON antes apply · Boss curadoria manual.
 - `--apply` requer OK Boss (exceção documentada à autonomia Dev de
   [[feedback-image-enrichment-no-ok]]).
