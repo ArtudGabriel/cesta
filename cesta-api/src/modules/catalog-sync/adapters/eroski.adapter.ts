@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as cheerio from 'cheerio';
 import { politeFetchRaw } from '../utils/polite-fetch';
+import { scrapingBeeFetch } from '../utils/scraping-bee';
 import { pickUserAgent } from '../utils/user-agents';
 import type {
   RawPackageUnit,
@@ -188,11 +189,14 @@ export class EroskiAdapter implements SupermarketAdapter {
         }
       }
     }
-    // Sprint 268: último recurso = ScrapingBee residential proxy. Só
-    // ativa se env `SCRAPINGBEE_API_KEY` presente + previous XML inválido.
-    if ((!xml || !xml.includes('<loc>')) && process.env.SCRAPINGBEE_API_KEY) {
-      this.logger.warn('Eroski: tentando ScrapingBee residential proxy (S268 ADR 0079)');
-      const bee = await this.scrapingBeeFetch(SITEMAP_URL);
+    // Sprint 268: último recurso = ScrapingBee residential proxy.
+    // Sprint 276 (ADR 0093): migrado pra utils/scraping-bee central com
+    // counter + hard cap diário (preserva free tier 1000/mês contra
+    // runaway).
+    if (!xml || !xml.includes('<loc>')) {
+      const bee = await scrapingBeeFetch(SITEMAP_URL, {
+        label: 'eroski-sitemap',
+      });
       if (bee && bee.includes('<loc>')) {
         xml = bee;
         source = `${SITEMAP_URL} (via ScrapingBee)`;
@@ -219,42 +223,6 @@ export class EroskiAdapter implements SupermarketAdapter {
     });
     this.logger.log(`Eroski categorias folha (lvl>=${MIN_CATEGORY_SEGMENTS}): ${filtered.length}`);
     return filtered;
-  }
-
-  /**
-   * Sprint 268 (ADR 0079): residential proxy fallback via ScrapingBee.
-   * Chamado só quando bareFetch + robots.txt falharam (reCAPTCHA page).
-   * Free tier 1000 calls/mês · scoped sitemap-only = ~30/mês (daily cron)
-   * dentro cota sobrando (memory project-scrapingbee-api-available).
-   * Retorna null se env não configurada OU chamada falhar (cota, 500, etc).
-   */
-  private async scrapingBeeFetch(url: string): Promise<string | null> {
-    const key = process.env.SCRAPINGBEE_API_KEY;
-    if (!key) return null;
-    try {
-      const params = new URLSearchParams({
-        api_key: key,
-        url,
-        render_js: 'false',
-        premium_proxy: 'true',
-        country_code: 'es',
-      });
-      const response = await fetch(
-        `https://app.scrapingbee.com/api/v1/?${params}`,
-        { signal: AbortSignal.timeout(30000) },
-      );
-      if (!response.ok) {
-        this.logger.warn(
-          `Eroski ScrapingBee ${url} status=${response.status}`,
-        );
-        return null;
-      }
-      return response.text();
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      this.logger.warn(`Eroski ScrapingBee ${url} erro: ${msg}`);
-      return null;
-    }
   }
 
   /**
