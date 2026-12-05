@@ -42,6 +42,39 @@ const PRICE_WHERE = {
   deletedAt: null,
 } as const;
 
+// Sprint 270 (ADR 0091): price-existence filter padrão em TODAS as queries
+// de leitura pública (findMany · findForSearch · findSuggestions ·
+// findManyWithPrices). Exige price ativo + supermarket ativo pra garantir
+// que produto de super retired (alcampo isActive=false) NÃO aparece em
+// /products, /products/search, /products/suggest nem /products/featured-deals.
+// Commit 1 original (buildWhere) fechava só /products; AJUSTE Reviewer
+// cobriu os 3 paths restantes.
+const BASE_PRICE_EXISTENCE: Prisma.ProductPriceWhereInput = {
+  isAvailable: true,
+  deletedAt: null,
+  supermarket: { isActive: true },
+};
+
+/**
+ * OR union canonical/duplicate pra price-existence. Reusa em TODAS as
+ * queries de leitura pública.
+ */
+function buildPriceExistenceOr(
+  priceFilters: Prisma.ProductPriceWhereInput,
+): Prisma.ProductWhereInput[] {
+  return [
+    { prices: { some: priceFilters } },
+    {
+      duplicates: {
+        some: {
+          deletedAt: null,
+          prices: { some: priceFilters },
+        },
+      },
+    },
+  ];
+}
+
 const PRICE_INCLUDE = {
   prices: {
     include: { supermarket: true },
@@ -435,6 +468,10 @@ export class ProductsRepository {
   async findManyWithPrices(cap = 500): Promise<ProductWithPrices[]> {
     // Sprint 244 (ADR 0044): filtra canonical (canonicalProductId IS NULL);
     // duplicates do grupo entram via include pra agregação de prices.
+    // Sprint 270 (ADR 0091) AJUSTE Reviewer: price-existence filter inclui
+    // supermarket.isActive=true (BASE_PRICE_EXISTENCE). Sem isso, featured-deals
+    // listava alcampo/retired porque prices soft-deletados não estavam, mas
+    // supermarket inativo ficava escondido só no CANONICAL_INCLUDE.
     const [withPromo, recent] = await Promise.all([
       this.prisma.product.findMany({
         where: {
@@ -442,9 +479,8 @@ export class ProductsRepository {
           canonicalProductId: null,
           prices: {
             some: {
-              isAvailable: true,
+              ...BASE_PRICE_EXISTENCE,
               previousPrice: { not: null },
-              deletedAt: null,
             },
           },
         },
@@ -455,7 +491,7 @@ export class ProductsRepository {
         where: {
           deletedAt: null,
           canonicalProductId: null,
-          prices: { some: { isAvailable: true, deletedAt: null } },
+          prices: { some: BASE_PRICE_EXISTENCE },
         },
         include: CANONICAL_INCLUDE,
         take: cap,
@@ -491,25 +527,16 @@ export class ProductsRepository {
     // refletir o grupo inteiro (price pode vir de um child doutro mercado).
     // AND wrapping: name/brand OR + price-existence OR não podem colidir na
     // mesma key `OR`. Prisma trata AND[] como interseção (via `where.AND`).
+    // Sprint 270 (ADR 0091) AJUSTE Reviewer: BASE_PRICE_EXISTENCE inclui
+    // supermarket.isActive=true · /products/search?q=alcampo não lista mais
+    // produtos retired com prices stale.
     const where: Prisma.ProductWhereInput = {
       deletedAt: null,
       canonicalProductId: null,
       AND: [
         // Sprint 228 #7: multi-token tokenize AND-of-OR (vide helper).
         buildMultiTokenNameBrandWhere(q),
-        {
-          OR: [
-            { prices: { some: { isAvailable: true, deletedAt: null } } },
-            {
-              duplicates: {
-                some: {
-                  deletedAt: null,
-                  prices: { some: { isAvailable: true, deletedAt: null } },
-                },
-              },
-            },
-          ],
-        },
+        { OR: buildPriceExistenceOr(BASE_PRICE_EXISTENCE) },
       ],
     };
 
@@ -592,6 +619,9 @@ export class ProductsRepository {
     // Sprint 244 (ADR 0044): canonical-only + union com duplicates' prices
     // pro cheapest refletir grupo cross-mercado.
     const take = Math.min(limit * 2, 40);
+    // Sprint 270 (ADR 0091) AJUSTE Reviewer: BASE_PRICE_EXISTENCE inclui
+    // supermarket.isActive=true · /products/suggest?q=alcampo não lista
+    // mais produtos retired.
     const rows = await this.prisma.product.findMany({
       where: {
         deletedAt: null,
@@ -599,19 +629,7 @@ export class ProductsRepository {
         AND: [
           // Sprint 228 #7: multi-token tokenize AND-of-OR (vide helper).
           buildMultiTokenNameBrandWhere(q),
-          {
-            OR: [
-              { prices: { some: { isAvailable: true, deletedAt: null } } },
-              {
-                duplicates: {
-                  some: {
-                    deletedAt: null,
-                    prices: { some: { isAvailable: true, deletedAt: null } },
-                  },
-                },
-              },
-            ],
-          },
+          { OR: buildPriceExistenceOr(BASE_PRICE_EXISTENCE) },
         ],
       },
       take,
@@ -949,11 +967,17 @@ export class ProductsRepository {
       deletedAt: null,
     };
     // Sprint 147: supermarkets[] (multi) tem precedência sobre supermarket single.
+    // Sprint 270 (ADR 0091): super retired (isActive=false) não aparece em
+    // listagem pública. priceFilters.supermarket sempre exige isActive=true
+    // mesmo sem slug filter — alinhado com BASE_PRICE_EXISTENCE usado em
+    // findForSearch/findSuggestions/findManyWithPrices (AJUSTE Reviewer).
+    const supermarketFilter: Prisma.SupermarketWhereInput = { isActive: true };
     if (filters.supermarkets && filters.supermarkets.length > 0) {
-      priceFilters.supermarket = { slug: { in: filters.supermarkets } };
+      supermarketFilter.slug = { in: filters.supermarkets };
     } else if (filters.supermarket) {
-      priceFilters.supermarket = { slug: filters.supermarket };
+      supermarketFilter.slug = filters.supermarket;
     }
+    priceFilters.supermarket = supermarketFilter;
     if (filters.onPromotion) priceFilters.onPromotion = true;
     // Preço range (inclusivo) sobre `currentPrice`.
     if (filters.minPrice !== undefined || filters.maxPrice !== undefined) {
