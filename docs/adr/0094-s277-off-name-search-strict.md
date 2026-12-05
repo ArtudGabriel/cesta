@@ -81,7 +81,23 @@ Candidatos: canonical ativos, `ean=null`, `calories=null`, `brand!=null`,
 
 ## Verificação
 
-`off-name-search.spec.ts`: **39 pass · 0 fail** (10 novos vs commit 1 · S277 AJUSTE):
+`off-name-search.spec.ts`: **48 pass · 0 fail** (10 novos AJUSTE 1 +
+9 novos AJUSTE 2):
+
+### S277 AJUSTE 2 novos cases (9):
+- `tokensMatch`:
+  - Yogur natural Danone sin azucar NÃO casa OFF `... con azucar` (top-3 bug caught).
+  - Yogur natural Danone sin azucar CASA OFF idêntico.
+  - Leche semidesnatada Pascual sin lactosa NÃO casa OFF `... con lactosa`.
+  - Leche semidesnatada Pascual sin lactosa CASA OFF idêntico.
+  - `topN=3` explícito ainda honrado (backward-compat legado).
+- `brandMatch`:
+  - `Dia` NÃO casa OFF `Diamante` (substring bug caught).
+  - `Dia` casa OFF `Dia España` (whole-word em multi-word).
+  - `Nestle` NÃO casa OFF `Nestleado` (prefixo substring).
+  - `Nestle` casa OFF `Nestle,Mercadona` (CSV + exact token).
+
+### S277 AJUSTE 1 novos cases (10):
 - `significantTokens`: 5 cases (top-3 drop stopwords · topN=2 · nome curto ·
   **S277 AJUSTE: `sin` preservado · `con` preservado**).
 - `tokensMatch`: 10 cases (base 4 + **6 S277 AJUSTE**):
@@ -163,11 +179,36 @@ Reviewer apontou 3 bugs no STRICT original:
    `backfill-images-standalone.mjs`). Zero duplicação · spec é fonte
    única da verdade. Pré-condição: `cd cesta-api && npm run build`.
 
+## AJUSTE 2 Reviewer (commit 3 · 2026-12-05)
+
+Reviewer Round 2 apontou 2 bugs remanescentes pós AJUSTE 1:
+
+4. **top-3 cortava qualificador no fim do nome**: produtos como
+   "Yogur natural Danone sin azúcar" (5 tokens significativos: yogur,
+   natural, danone, sin, azucar) usavam só top-3 (yogur, natural,
+   danone). OFF "Yogur natural Danone con azúcar" tinha mesmos
+   top-3 → match TRUE false-positive. Mesmo com `sin`/`con` já
+   preservados (AJUSTE 1), eles caíam fora da janela top-3. Bug
+   equivalente em "Leche semidesnatada Pascual sin lactosa".
+   Fix: `tokensMatch` default `topN = Infinity` · exige TODOS tokens
+   significativos. Bias false-negative (perder match real) aceitável;
+   false-positive em dado de saúde inaceitável.
+5. **`brandMatch` substring intocado**: product brand "Dia" (Supermercado
+   DIA) fazia includes-match em OFF "Diamante" (brand homônima
+   diferente). Mesmo bug que `tokensMatch` pré-AJUSTE 1 — não foi
+   corrigido junto.
+   Fix: `brandMatch` usa `\bproductBrand\b` regex word-boundary contra
+   cada OFF token CSV. Exact equality preservada.
+
 ## Boss guards
 
 - STRICT match 3-way (brand+tokens+size) · zero false-positive tolerance.
 - `sin`/`con` significativos preservam negação nutricional.
 - `\btoken\b` word-boundary rejeita substring match curto (min 3 chars).
+- **TODOS tokens significativos exigidos** (não só top-3) · qualificadores
+  no fim do nome (sin azúcar, con lactosa, sin gluten) nunca caem fora.
+- `brandMatch` word-boundary · brands homônimas distintas (Dia vs
+  Diamante) rejeitadas.
 - Dry-run PRINT samples JSON antes apply · Boss curadoria manual.
 - `--apply` requer OK Boss (exceção documentada à autonomia Dev de
   [[feedback-image-enrichment-no-ok]]).

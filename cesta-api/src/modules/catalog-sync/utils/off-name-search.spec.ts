@@ -178,6 +178,25 @@ describe('brandMatch', () => {
     expect(brandMatch('Hacendado', null)).toBe(false);
     expect(brandMatch('Hacendado', '')).toBe(false);
   });
+
+  // S277 AJUSTE 2 Reviewer (#282): substring includes bug.
+  describe('S277 AJUSTE 2: word-boundary (not substring includes)', () => {
+    it('`Dia` NÃO casa OFF `Diamante` (substring intocado pre-AJUSTE2)', () => {
+      expect(brandMatch('Dia', 'Diamante')).toBe(false);
+    });
+
+    it('`Dia` casa OFF `Dia España` (whole-word em multi-word brand)', () => {
+      expect(brandMatch('Dia', 'Dia España')).toBe(true);
+    });
+
+    it('`Nestle` NÃO casa OFF `Nestleado` (prefixo substring)', () => {
+      expect(brandMatch('Nestle', 'Nestleado')).toBe(false);
+    });
+
+    it('`Nestle` casa OFF `Nestle,Mercadona` (CSV + exact token)', () => {
+      expect(brandMatch('Nestle', 'Nestle,Mercadona')).toBe(true);
+    });
+  });
 });
 
 describe('tokensMatch', () => {
@@ -252,6 +271,56 @@ describe('tokensMatch', () => {
       };
       // Fabricar nome com só `ral` sig token
       expect(tokensMatch('Pan ral grande', off)).toBe(false);
+    });
+  });
+
+  // S277 AJUSTE 2 Reviewer (#282): top-3 corta qualificador no fim ·
+  // exige TODOS tokens significativos.
+  describe('S277 AJUSTE 2: todos tokens significativos (não só top-3)', () => {
+    it('`Yogur natural Danone sin azucar` NÃO casa OFF `Yogur natural Danone con azucar`', () => {
+      const off: OffSearchProduct = {
+        product_name_es: 'Yogur natural Danone con azucar',
+      };
+      // Pre-AJUSTE2: top-3 = yogur, natural, danone · todos presentes
+      // em OFF · match TRUE falso-positivo. Pós: ALL inclui sin · OFF
+      // tem `con` não `sin` · match FALSE.
+      expect(tokensMatch('Yogur natural Danone sin azucar', off)).toBe(false);
+    });
+
+    it('`Yogur natural Danone sin azucar` CASA OFF `Yogur natural Danone sin azucar`', () => {
+      const off: OffSearchProduct = {
+        product_name_es: 'Yogur natural Danone sin azucar añadido 125g',
+      };
+      expect(tokensMatch('Yogur natural Danone sin azucar', off)).toBe(true);
+    });
+
+    it('`Leche semidesnatada Pascual sin lactosa` NÃO casa OFF `... con lactosa`', () => {
+      const off: OffSearchProduct = {
+        product_name_es: 'Leche semidesnatada Pascual con lactosa 1L',
+      };
+      expect(
+        tokensMatch('Leche semidesnatada Pascual sin lactosa', off),
+      ).toBe(false);
+    });
+
+    it('`Leche semidesnatada Pascual sin lactosa` CASA OFF com mesmo qualificador', () => {
+      const off: OffSearchProduct = {
+        product_name_es: 'Leche semidesnatada Pascual sin lactosa 1L',
+      };
+      expect(
+        tokensMatch('Leche semidesnatada Pascual sin lactosa', off),
+      ).toBe(true);
+    });
+
+    it('topN explícito=3 ainda honrado (backward-compat caller legado)', () => {
+      const off: OffSearchProduct = {
+        product_name_es: 'Yogur natural Danone con azucar',
+      };
+      // Caller passa topN=3 explicitamente → só top-3 checked → match
+      // (comportamento legado · usar com cuidado em dado sensível).
+      expect(
+        tokensMatch('Yogur natural Danone sin azucar', off, 3),
+      ).toBe(true);
     });
   });
 });

@@ -213,8 +213,15 @@ export function sizeMatch(
 }
 
 /**
- * Brand match: substring (normalized) de OFF `brands` (CSV) contém product
- * brand normalized. Case-insensitive. Null-safe (brand null → false).
+ * Brand match: product brand aparece como PALAVRA INTEIRA em algum
+ * OFF brand CSV token (normalized). Case-insensitive. Null-safe.
+ *
+ * Sprint 277 AJUSTE 2 Reviewer (#282): substring `includes` produzia
+ * false-positive em brand. Ex: product brand "Dia" (supermercado DIA)
+ * includes-match em OFF "Diamante" (brand homônima diferente). Mesmo
+ * bug que tokensMatch pré-AJUSTE 1. Fix: word-boundary regex
+ * `\bproductBrand\b` contra cada OFF token. Exact equality continua
+ * OK (strict igualdade normalizada).
  */
 export function brandMatch(
   productBrand: string | null,
@@ -222,34 +229,42 @@ export function brandMatch(
 ): boolean {
   if (!productBrand || !offBrands) return false;
   const p = normalize(productBrand);
+  if (!p) return false;
   // OFF brands pode ser CSV: "Hacendado,Mercadona". Normaliza cada token.
   const offTokens = offBrands
     .split(',')
     .map((b) => normalize(b))
     .filter((b) => b.length > 0);
   if (offTokens.length === 0) return false;
-  return offTokens.some(
-    (t) => t === p || t.includes(p) || p.includes(t),
-  );
+  const safe = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`\\b${safe}\\b`);
+  return offTokens.some((t) => t === p || re.test(t));
 }
 
 /**
- * Tokens match: todos os top-N significativos do product.name devem
- * aparecer no OFF product name (normalized) **COMO PALAVRA INTEIRA**.
+ * Tokens match: TODOS os significativos do product.name devem aparecer
+ * no OFF product name (normalized) **COMO PALAVRA INTEIRA**.
  *
  * Sprint 277 AJUSTE Reviewer (#282): substring `includes` produzia
- * false-positives com token curto. Ex: token `sin` encontrava substring
- * em "singular", `coca` em "cocaína", `ral` em "integral". Match agora
- * usa word-boundary regex `\btoken\b` — em string normalizada
- * (lowercase + sem acentos + espaços únicos) os boundaries ficam
- * entre letras/dígitos e espaço · comportamento previsível.
+ * false-positives com token curto. Match usa word-boundary regex
+ * `\btoken\b` em string normalizada.
+ *
+ * Sprint 277 AJUSTE 2 Reviewer (#282): top-3 cortava qualificador no
+ * fim. Ex:
+ *   "Yogur natural Danone sin azucar" → top-3 = yogur, natural, danone.
+ *   OFF "Yogur natural Danone CON azucar" (COM açúcar) bate mesmos 3.
+ *   False-positive catastrófico (dado nutricional inverso).
+ *   "Leche semidesnatada Pascual sin lactosa" → mesmo bug com lactose.
+ * Fix: `topN` default = Infinity · exige TODOS tokens significativos.
+ * Bias false-negative (perder match real) aceitável · false-positive
+ * em dado de saúde inaceitável.
  *
  * `name_es` prioridade · fallback `name`.
  */
 export function tokensMatch(
   productName: string,
   offProduct: OffSearchProduct,
-  topN = 3,
+  topN: number = Infinity,
 ): boolean {
   const tokens = significantTokens(productName, topN);
   if (tokens.length === 0) return false;
