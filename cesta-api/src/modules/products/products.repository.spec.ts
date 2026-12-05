@@ -338,26 +338,46 @@ describe('ProductsRepository multi-token tokenize (Sprint 228 #7)', () => {
   });
 
   describe('Sprint 243b + 244: exclui produto sem price ativo (public endpoints)', () => {
-    it('findForSearch: where.AND[1].OR union (self prices OR duplicates prices) + canonical-only (S244 ADR 0044)', async () => {
+    // S270 AJUSTE Reviewer: BASE_PRICE_EXISTENCE inclui supermarket.isActive
+    // em TODAS as 3 queries de leitura pública (findForSearch · findSuggestions
+    // · findManyWithPrices). /products/search?q=alcampo e
+    // /products/suggest?q=alcampo não vazam mais produtos retired.
+    const expectedPriceExistenceOr = [
+      {
+        prices: {
+          some: {
+            isAvailable: true,
+            deletedAt: null,
+            supermarket: { isActive: true },
+          },
+        },
+      },
+      {
+        duplicates: {
+          some: {
+            deletedAt: null,
+            prices: {
+              some: {
+                isAvailable: true,
+                deletedAt: null,
+                supermarket: { isActive: true },
+              },
+            },
+          },
+        },
+      },
+    ];
+
+    it('findForSearch: where.AND[1].OR union + canonical-only + supermarket.isActive (S270 AJUSTE)', async () => {
       prisma.product.findMany.mockResolvedValueOnce([]);
       prisma.product.count.mockResolvedValueOnce(0);
       await repo.findForSearch('leche', 10);
       const call = prisma.product.findMany.mock.calls[0][0];
       expect(call.where.canonicalProductId).toBeNull();
-      expect(call.where.AND[1].OR).toEqual([
-        { prices: { some: { isAvailable: true, deletedAt: null } } },
-        {
-          duplicates: {
-            some: {
-              deletedAt: null,
-              prices: { some: { isAvailable: true, deletedAt: null } },
-            },
-          },
-        },
-      ]);
+      expect(call.where.AND[1].OR).toEqual(expectedPriceExistenceOr);
     });
 
-    it('findSuggestions: where.AND[1].OR union + canonical-only (S244 ADR 0044)', async () => {
+    it('findSuggestions: where.AND[1].OR union + canonical-only + supermarket.isActive (S270 AJUSTE)', async () => {
       // ILIKE primeiro path (rows > 0) — evita cair no trgm raw query.
       prisma.product.findMany.mockResolvedValueOnce([
         {
@@ -372,17 +392,18 @@ describe('ProductsRepository multi-token tokenize (Sprint 228 #7)', () => {
       await repo.findSuggestions('leche', 8);
       const call = prisma.product.findMany.mock.calls[0][0];
       expect(call.where.canonicalProductId).toBeNull();
-      expect(call.where.AND[1].OR).toEqual([
-        { prices: { some: { isAvailable: true, deletedAt: null } } },
-        {
-          duplicates: {
-            some: {
-              deletedAt: null,
-              prices: { some: { isAvailable: true, deletedAt: null } },
-            },
-          },
-        },
-      ]);
+      expect(call.where.AND[1].OR).toEqual(expectedPriceExistenceOr);
+    });
+
+    it('findManyWithPrices: inclui supermarket.isActive em promo + recent branches (S270 AJUSTE)', async () => {
+      prisma.product.findMany.mockResolvedValue([]);
+      await repo.findManyWithPrices(100);
+      // 2 queries em Promise.all: [0] promo, [1] recent
+      const promoWhere = prisma.product.findMany.mock.calls[0][0].where;
+      const recentWhere = prisma.product.findMany.mock.calls[1][0].where;
+      expect(promoWhere.prices.some.supermarket).toEqual({ isActive: true });
+      expect(promoWhere.prices.some.previousPrice).toEqual({ not: null });
+      expect(recentWhere.prices.some.supermarket).toEqual({ isActive: true });
     });
 
     it('findMany sem filtros adicionais: where.AND[0].OR union + canonical-only (S244 ADR 0044) + supermarket.isActive (S270 ADR 0091)', async () => {
