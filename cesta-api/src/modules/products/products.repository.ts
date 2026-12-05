@@ -181,6 +181,12 @@ export class ProductsRepository {
     // Mesmo raw query que findSuggestions trgm fallback · copiado pra
     // mantê-los decoupled (suggest tem cheapest price rank; listagem
     // usa order similarity + boost direto).
+    // Sprint 279b (ADR 0097): EXISTS correlated subqueries exigem supermarket
+    // ativo (JOIN supermarkets s ON s.is_active = true). Sem isso, trigram
+    // fallback retornava produtos com prices exclusivamente em super retired
+    // (alcampo/carrefour). /products?search=alcampo via findFuzzyProducts
+    // trazia 2 produtos ALCAMPO · include CANONICAL_INCLUDE.prices filtra via
+    // PRICE_WHERE (supermarket.isActive=true) · response saía prices=[].
     const trgmIds = await this.prisma.$queryRaw<Array<{ id: string }>>`
       SELECT "id"
       FROM "products"
@@ -189,17 +195,21 @@ export class ProductsRepository {
         AND (
           EXISTS (
             SELECT 1 FROM "product_prices" pp
+            JOIN "supermarkets" s ON s."id" = pp."supermarket_id"
             WHERE pp."product_id" = "products"."id"
               AND pp."is_available" = true
               AND pp."deleted_at" IS NULL
+              AND s."is_active" = true
           )
           OR EXISTS (
             SELECT 1 FROM "products" d
             JOIN "product_prices" pp ON pp."product_id" = d."id"
+            JOIN "supermarkets" s ON s."id" = pp."supermarket_id"
             WHERE d."canonical_product_id" = "products"."id"
               AND d."deleted_at" IS NULL
               AND pp."is_available" = true
               AND pp."deleted_at" IS NULL
+              AND s."is_active" = true
           )
         )
         AND (
@@ -746,6 +756,10 @@ export class ProductsRepository {
       // Sprint 244 (ADR 0044): trigram fallback também filtra canonical-only
       // (canonical_product_id IS NULL) + aceita price em qualquer membro do
       // grupo (canonical OR duplicate).
+      // Sprint 279b (ADR 0097): EXISTS correlated subqueries exigem supermarket
+      // ativo. /products/suggest?q=alcampo via trigram fallback vazava produtos
+      // ALCAMPO retired · /suggest response prices=[]. Simétrico com
+      // findFuzzyProducts (mesmo pattern raw SQL).
       const trgmIds = await this.prisma.$queryRaw<Array<{ id: string }>>`
         SELECT "id"
         FROM "products"
@@ -754,17 +768,21 @@ export class ProductsRepository {
           AND (
             EXISTS (
               SELECT 1 FROM "product_prices" pp
+              JOIN "supermarkets" s ON s."id" = pp."supermarket_id"
               WHERE pp."product_id" = "products"."id"
                 AND pp."is_available" = true
                 AND pp."deleted_at" IS NULL
+                AND s."is_active" = true
             )
             OR EXISTS (
               SELECT 1 FROM "products" d
               JOIN "product_prices" pp ON pp."product_id" = d."id"
+              JOIN "supermarkets" s ON s."id" = pp."supermarket_id"
               WHERE d."canonical_product_id" = "products"."id"
                 AND d."deleted_at" IS NULL
                 AND pp."is_available" = true
                 AND pp."deleted_at" IS NULL
+                AND s."is_active" = true
             )
           )
           AND (
