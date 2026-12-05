@@ -141,6 +141,39 @@ describe('ProductsRepository.findSuggestions (Sprint 180 fuzzy fallback)', () =>
     expect(sql).toMatch(/LIMIT/);
   });
 
+  // Sprint 279b (ADR 0097): EXISTS correlated subquery exige supermarket
+  // ativo. Pre-S279b trigram fallback vazava produtos com prices em super
+  // retired (alcampo/carrefour). /products/suggest?q=alcampo retornava
+  // 2 produtos ALCAMPO · include CANONICAL_INCLUDE.prices filtrava via
+  // PRICE_WHERE (isActive=true) · response saía prices=[].
+  it('S279b: $queryRaw EXISTS inclui JOIN supermarkets ON is_active=true', async () => {
+    prisma.product.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          id: 'p1',
+          name: 'Papel higiénico Alcampo',
+          brand: null,
+          imageUrl: null,
+          prices: [],
+        },
+      ]);
+    prisma.$queryRaw.mockResolvedValueOnce([{ id: 'p1' }]);
+
+    await repo.findSuggestions('alcampo', 8);
+    const [strings] = prisma.$queryRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+    const sql = Array.from(strings).join(' ');
+
+    // Ambos EXISTS branches (canonical + duplicate) exigem supermarket ativo
+    expect(sql).toMatch(/JOIN "supermarkets" s ON s\."id" = pp\."supermarket_id"/);
+    expect(sql).toMatch(/s\."is_active" = true/);
+    // Count: 2 ocorrências de JOIN supermarkets (canonical EXISTS + duplicate EXISTS)
+    const joinMatches = sql.match(/JOIN "supermarkets" s/g) ?? [];
+    expect(joinMatches.length).toBe(2);
+    const isActiveMatches = sql.match(/s\."is_active" = true/g) ?? [];
+    expect(isActiveMatches.length).toBe(2);
+  });
+
   // Sprint 187 (nit S185 P3 a cont.): valida interpolação de valores no raw tag.
   // Mock recebe (strings, ...values) — garante query q entra como param + take.
   it('fuzzy fallback S187: $queryRaw recebe q + take como interpolações', async () => {
@@ -685,5 +718,87 @@ describe('ProductsRepository.attachEquivalentMeta (S273 D10 ADR 0087)', () => {
     await repo.attachEquivalentMeta([current]);
     expect(current.equivalentMeta.cheapest.productId).toBe('p-lidl');
     expect(current.equivalentMeta.count).toBe(3);
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────
+// Sprint 279b (ADR 0097) — findFuzzyProducts trigram fallback exige
+// supermarket ativo no EXISTS correlated. Simétrico ao fix findSuggestions
+// (ambos usam mesmo raw SQL pattern).
+// ────────────────────────────────────────────────────────────────────
+describe('ProductsRepository.findFuzzyProducts (Sprint 279b supermarket ativo)', () => {
+  let repo: ProductsRepository;
+  let prisma: {
+    product: { findMany: jest.Mock };
+    $queryRaw: jest.Mock;
+  };
+
+  beforeEach(() => {
+    prisma = {
+      product: { findMany: jest.fn() },
+      $queryRaw: jest.fn(),
+    };
+    repo = new ProductsRepository(prisma as unknown as PrismaService);
+  });
+
+  it('q<3 → retorna [] sem raw query', async () => {
+    const res = await repo.findFuzzyProducts('ab', 8);
+    expect(res).toEqual([]);
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('raw query inclui JOIN supermarkets ON is_active=true nos 2 EXISTS', async () => {
+    prisma.$queryRaw.mockResolvedValueOnce([{ id: 'p1' }]);
+    prisma.product.findMany.mockResolvedValueOnce([
+      {
+        id: 'p1',
+        name: 'Papel higiénico Alcampo',
+        brand: null,
+        imageUrl: null,
+        prices: [],
+        duplicates: [],
+      },
+    ]);
+
+    await repo.findFuzzyProducts('alcampo', 8);
+
+    const [strings] = prisma.$queryRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+    const sql = Array.from(strings).join(' ');
+
+    const joinMatches = sql.match(/JOIN "supermarkets" s/g) ?? [];
+    expect(joinMatches.length).toBe(2);
+    const isActiveMatches = sql.match(/s\."is_active" = true/g) ?? [];
+    expect(isActiveMatches.length).toBe(2);
+  });
+
+  it('raw query retorna [] → sem segunda query', async () => {
+    prisma.$queryRaw.mockResolvedValueOnce([]);
+    const res = await repo.findFuzzyProducts('xyz987', 8);
+    expect(res).toEqual([]);
+    expect(prisma.product.findMany).not.toHaveBeenCalled();
+  });
+
+  it('preserva ordem similarity DESC do raw', async () => {
+    prisma.$queryRaw.mockResolvedValueOnce([{ id: 'p-a' }, { id: 'p-b' }]);
+    prisma.product.findMany.mockResolvedValueOnce([
+      {
+        id: 'p-b',
+        name: 'Yogur B',
+        brand: null,
+        imageUrl: null,
+        prices: [],
+        duplicates: [],
+      },
+      {
+        id: 'p-a',
+        name: 'Yogur A',
+        brand: null,
+        imageUrl: null,
+        prices: [],
+        duplicates: [],
+      },
+    ]);
+    const res = await repo.findFuzzyProducts('yogrt', 8);
+    expect(res.map((r) => r.id)).toEqual(['p-a', 'p-b']);
   });
 });
