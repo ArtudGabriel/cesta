@@ -250,4 +250,87 @@ describe('FroizAdapter', () => {
     expect(finalLog).toContain('noprice=1');
     expect(finalLog).toContain('dup=0');
   });
+
+  // Sprint 275 (ADR 0092): ScrapingBee residential fallback quando
+  // bareFetch sitemap retorna 403 (datacenter block CDN · prod 2026-12-01).
+  describe('S275: ScrapingBee sitemap fallback', () => {
+    it('bareFetch 403 + SCRAPINGBEE_API_KEY → ScrapingBee entrega sitemap válido', async () => {
+      const prev = process.env.SCRAPINGBEE_API_KEY;
+      process.env.SCRAPINGBEE_API_KEY = 'test-key';
+      try {
+        const fetchMock = jest.fn().mockImplementation((url: string) => {
+          if (url.includes('scrapingbee.com')) {
+            return Promise.resolve(mockBareResponse(SITEMAP_XML));
+          }
+          // bareFetch original sitemap → 403
+          return Promise.resolve(mockBareResponse('', 403));
+        });
+        global.fetch = fetchMock as unknown as typeof fetch;
+        mockedPoliteFetchRaw.mockResolvedValue({
+          body: CATEGORY_HTML,
+          status: 200,
+          setCookie: [],
+        } as any);
+
+        const products = await adapter.fetchProducts();
+        expect(products.length).toBeGreaterThan(0);
+        // Confirmou que ScrapingBee foi chamado (contém premium_proxy)
+        const beeCall = fetchMock.mock.calls.find(
+          (c) => typeof c[0] === 'string' && c[0].includes('scrapingbee.com'),
+        );
+        expect(beeCall).toBeDefined();
+        expect(beeCall![0]).toContain('premium_proxy=true');
+        expect(beeCall![0]).toContain('country_code=es');
+      } finally {
+        if (prev === undefined) delete process.env.SCRAPINGBEE_API_KEY;
+        else process.env.SCRAPINGBEE_API_KEY = prev;
+      }
+    });
+
+    it('bareFetch 403 + SCRAPINGBEE_API_KEY ausente → bubble error (0 categorias)', async () => {
+      const prev = process.env.SCRAPINGBEE_API_KEY;
+      delete process.env.SCRAPINGBEE_API_KEY;
+      try {
+        const fetchMock = jest
+          .fn()
+          .mockResolvedValue(mockBareResponse('', 403));
+        global.fetch = fetchMock as unknown as typeof fetch;
+        await expect(adapter.fetchProducts()).rejects.toThrow(
+          /0 categorias no sitemap/,
+        );
+        // ScrapingBee NÃO chamado (gate SCRAPINGBEE_API_KEY)
+        const beeCall = fetchMock.mock.calls.find(
+          (c) => typeof c[0] === 'string' && c[0].includes('scrapingbee.com'),
+        );
+        expect(beeCall).toBeUndefined();
+      } finally {
+        if (prev !== undefined) process.env.SCRAPINGBEE_API_KEY = prev;
+      }
+    });
+
+    it('bareFetch 200 OK → NÃO chama ScrapingBee (economia cota)', async () => {
+      const prev = process.env.SCRAPINGBEE_API_KEY;
+      process.env.SCRAPINGBEE_API_KEY = 'test-key';
+      try {
+        const fetchMock = jest
+          .fn()
+          .mockResolvedValue(mockBareResponse(SITEMAP_XML));
+        global.fetch = fetchMock as unknown as typeof fetch;
+        mockedPoliteFetchRaw.mockResolvedValue({
+          body: CATEGORY_HTML,
+          status: 200,
+          setCookie: [],
+        } as any);
+
+        await adapter.fetchProducts();
+        const beeCall = fetchMock.mock.calls.find(
+          (c) => typeof c[0] === 'string' && c[0].includes('scrapingbee.com'),
+        );
+        expect(beeCall).toBeUndefined();
+      } finally {
+        if (prev === undefined) delete process.env.SCRAPINGBEE_API_KEY;
+        else process.env.SCRAPINGBEE_API_KEY = prev;
+      }
+    });
+  });
 });

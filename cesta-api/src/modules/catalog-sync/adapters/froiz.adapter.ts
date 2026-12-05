@@ -120,9 +120,26 @@ export class FroizAdapter implements SupermarketAdapter {
   }
 
   private async loadCategoryUrls(): Promise<string[]> {
-    const xml = await this.bareFetch(SITEMAP_URL, 'application/xml, text/xml');
+    // Sprint 275 (ADR 0092): Froiz CDN agora retorna 403 em
+    // supermercado.froiz.com/sitemap.xml para IP datacenter Render
+    // (prod logs 2026-12-01 05:00 UTC: "Froiz bareFetch sitemap status=403"
+    // disparado em todas as 3 tentativas repeat:* do cron weekly · S267
+    // ADR 0078 diagnose preliminar · sync morto 8d). Pattern igual Eroski
+    // S268 ADR 0079.
+    let xml = await this.bareFetch(SITEMAP_URL, 'application/xml, text/xml');
+    let source = SITEMAP_URL;
+    if ((!xml || !xml.includes('<loc>')) && process.env.SCRAPINGBEE_API_KEY) {
+      this.logger.warn(
+        `Froiz: sitemap bareFetch inválido (len=${xml?.length ?? 0}) · tentando ScrapingBee residential proxy (S275 ADR 0092)`,
+      );
+      const bee = await this.scrapingBeeFetch(SITEMAP_URL);
+      if (bee && bee.includes('<loc>')) {
+        xml = bee;
+        source = `${SITEMAP_URL} (via ScrapingBee)`;
+      }
+    }
     if (!xml) {
-      this.logger.warn('Froiz: sitemap body null');
+      this.logger.warn('Froiz: sitemap body null após fallback');
       return [];
     }
     const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
@@ -137,7 +154,7 @@ export class FroizAdapter implements SupermarketAdapter {
       }
     });
     this.logger.log(
-      `Froiz sitemap xmlLen=${xml.length} totalLocs=${locs.length} categoriasLeaf=${filtered.length}`,
+      `Froiz sitemap source=${source} xmlLen=${xml.length} totalLocs=${locs.length} categoriasLeaf=${filtered.length}`,
     );
     return filtered;
   }
@@ -164,6 +181,43 @@ export class FroizAdapter implements SupermarketAdapter {
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       this.logger.warn(`Froiz bareFetch ${url} erro: ${msg}`);
+      return null;
+    }
+  }
+
+  /**
+   * Sprint 275 (ADR 0092): residential proxy fallback via ScrapingBee.
+   * Chamado só quando bareFetch sitemap.xml retornou 403 (datacenter block).
+   * Scoped sitemap-only · 1 call/semana · ~4/mês dentro ScrapingBee free
+   * 1000/mês. Combinado com Eroski (~30/mês) + Froiz (~4/mês) = ~34/mês
+   * total; margem larga preservada.
+   * Retorna null se env não configurada OU chamada falhar (cota, 500, etc).
+   */
+  private async scrapingBeeFetch(url: string): Promise<string | null> {
+    const key = process.env.SCRAPINGBEE_API_KEY;
+    if (!key) return null;
+    try {
+      const params = new URLSearchParams({
+        api_key: key,
+        url,
+        render_js: 'false',
+        premium_proxy: 'true',
+        country_code: 'es',
+      });
+      const response = await fetch(
+        `https://app.scrapingbee.com/api/v1/?${params}`,
+        { signal: AbortSignal.timeout(30000) },
+      );
+      if (!response.ok) {
+        this.logger.warn(
+          `Froiz ScrapingBee ${url} status=${response.status}`,
+        );
+        return null;
+      }
+      return response.text();
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Froiz ScrapingBee ${url} erro: ${msg}`);
       return null;
     }
   }
