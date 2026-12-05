@@ -23,8 +23,13 @@ enabled = true
 
 # Allowlist de domínios que o proxy aceita (defense-in-depth · evita
 # virar open proxy). Boss edita conforme necessidade.
+#
+# IDENTIFIED_UA: UA enviada pro origin · identificada (Boss 2026-12-05
+# VETO UA browser). Boss customiza contact string no deploy. Vazio →
+# fallback literal `Cesta/1.0 (+contact-via: cesta-fetch-proxy)`.
 [vars]
 ALLOWED_HOSTS = "supermercado.froiz.com,www.eroski.es"
+IDENTIFIED_UA = "Cesta/1.0 (+contact-via: cesta-fetch-proxy)"
 
 # TOKEN é SECRET · definir via `wrangler secret put PROXY_TOKEN` (não
 # comitar). cesta-api lê CF_WORKER_PROXY_TOKEN do env Render.

@@ -131,7 +131,6 @@ export class FroizAdapter implements SupermarketAdapter {
       const bee = await cfWorkerFetch(SITEMAP_URL, {
         label: 'froiz-sitemap',
         accept: 'application/xml, text/xml',
-        userAgent: this.ua,
       });
       if (bee && bee.includes('<loc>')) {
         xml = bee;
@@ -207,7 +206,6 @@ export class FroizAdapter implements SupermarketAdapter {
       const bee = await cfWorkerFetch(url, {
         label: 'froiz-category',
         accept: 'text/html,application/xhtml+xml',
-        userAgent: this.ua,
       });
       if (bee) {
         this.logger.log(`Froiz fetch ${url} via CF Worker proxy`);

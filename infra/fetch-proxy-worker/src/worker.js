@@ -58,6 +58,18 @@ export default {
       return new Response('host not in allowlist', { status: 403 });
     }
 
+    // Sprint 275 (Boss 2026-12-05 VETO UA browser): worker HARDCODES
+    // UA identificada, NUNCA aceita X-Forwarded-UA do caller. Scraping
+    // ético = "boa cidadã" mesmo quando CDN bloqueia · se origin ban,
+    // ban transparente, não mascarado como Mozilla/5.0 datacenter.
+    //
+    // UA via env var `IDENTIFIED_UA` (set em wrangler.toml [vars] ou
+    // secret) · fallback literal contact-free. Boss customiza contact
+    // string no deploy sem commit email.
+    const IDENTIFIED_UA =
+      env.IDENTIFIED_UA ||
+      'Cesta/1.0 (+contact-via: cesta-fetch-proxy)';
+
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), DEFAULT_TIMEOUT_MS);
     try {
@@ -66,10 +78,7 @@ export default {
         redirect: 'manual',
         signal: ac.signal,
         headers: {
-          // Propaga user-agent e accept do caller · resto filtrado.
-          'User-Agent':
-            request.headers.get('x-forwarded-ua') ||
-            'cesta-fetch-proxy/1.0 (+cloudflare-worker)',
+          'User-Agent': IDENTIFIED_UA,
           Accept:
             request.headers.get('x-forwarded-accept') || 'text/html,*/*',
           'Accept-Language': 'es-ES,es;q=0.9',

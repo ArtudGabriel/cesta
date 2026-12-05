@@ -19,7 +19,6 @@ export interface CfWorkerFetchOptions {
   label?: string;
   timeoutMs?: number;
   accept?: string;
-  userAgent?: string;
 }
 
 const DEFAULT_TIMEOUT_MS = 35_000;
@@ -47,15 +46,15 @@ export async function cfWorkerFetch(
     options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   );
   try {
+    // Sprint 275 (Boss 2026-12-05 VETO UA browser): NÃO propaga UA do
+    // adapter. Worker hardcoda UA identificada Cesta/1.0 pra scraping
+    // transparente · ignora X-Forwarded-UA caso algum caller tente.
     const response = await fetch(url.toString(), {
       method: 'GET',
       signal: ac.signal,
       headers: {
         'X-Proxy-Token': token,
         'X-Forwarded-Accept': options.accept ?? 'text/html,*/*',
-        ...(options.userAgent
-          ? { 'X-Forwarded-UA': options.userAgent }
-          : {}),
       },
     });
     if (!response.ok) {

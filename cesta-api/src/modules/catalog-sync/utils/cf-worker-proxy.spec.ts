@@ -74,18 +74,21 @@ describe('cf-worker-proxy (S275 spike · ADR 0092)', () => {
       expect(call[1].headers['X-Proxy-Token']).toBe('sk-abc');
     });
 
-    it('propaga X-Forwarded-UA + X-Forwarded-Accept', async () => {
+    // Sprint 275 (Boss 2026-12-05 VETO UA browser): worker hardcoda UA
+    // identificada · util NÃO propaga UA do caller. Caller passa só
+    // accept via X-Forwarded-Accept.
+    it('propaga X-Forwarded-Accept · NÃO propaga UA (worker hardcoda identificada)', async () => {
       withEnv('https://p.workers.dev', 'sk');
       fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue(
         new Response('x', { status: 200 }),
       );
       await cfWorkerFetch('https://x.com/a', {
-        userAgent: 'Mozilla/5.0 (test)',
         accept: 'application/xml',
       });
       const headers = fetchSpy.mock.calls[0][1].headers;
-      expect(headers['X-Forwarded-UA']).toBe('Mozilla/5.0 (test)');
       expect(headers['X-Forwarded-Accept']).toBe('application/xml');
+      expect(headers['X-Forwarded-UA']).toBeUndefined();
+      expect(headers['User-Agent']).toBeUndefined();
     });
 
     it('retorna null em 401 (token errado)', async () => {
