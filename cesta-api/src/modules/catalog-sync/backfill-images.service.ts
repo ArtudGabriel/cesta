@@ -4,6 +4,7 @@ import {
   StorageService,
 } from '../storage/storage.service.interface';
 import { BackfillImagesRepository } from './backfill-images.repository';
+import { scrapingBeeFetchBinary } from './utils/scraping-bee';
 import { pickUserAgent, IDENTIFIED_UA } from './utils/user-agents';
 
 // Sprint 133 (consolida S117 + migração imgix→Blob).
@@ -194,8 +195,26 @@ export class BackfillImagesService {
    *   - 'http-5xx' → 5xx (CDN caiu · retry útil).
    *   - 'timeout'  → abort após DOWNLOAD_TIMEOUT_MS.
    *   - 'network'  → erro rede.
+   *
+   * Sprint 276 (ADR 0093): quando CDN retorna 403/429 (datacenter block
+   * típico Eroski/Froiz/DIA), tenta ScrapingBee residential proxy antes
+   * de desistir. Gate SCRAPINGBEE_API_KEY + hard cap diário preserva
+   * free tier 1000/mês (utils/scraping-bee).
    */
   private async downloadBytes(
+    url: string,
+  ): Promise<{ bytes: Buffer | null; reason: string }> {
+    const direct = await this.directDownload(url);
+    if (direct.bytes || !shouldTryScrapingBee(direct.reason)) {
+      return direct;
+    }
+    const bee = await this.scrapingBeeDownload(url);
+    if (bee.bytes) return bee;
+    // Mantém reason do direct — ScrapingBee foi fallback, não causa.
+    return { bytes: null, reason: direct.reason };
+  }
+
+  private async directDownload(
     url: string,
   ): Promise<{ bytes: Buffer | null; reason: string }> {
     const controller = new AbortController();
@@ -224,4 +243,31 @@ export class BackfillImagesService {
       return { bytes: null, reason };
     }
   }
+
+  /**
+   * Sprint 276 (ADR 0093): fallback ScrapingBee pra CDNs que bloqueiam
+   * datacenter IPs (Eroski foto coverage 3.7% · muitos 403). scrapingBeeFetchBinary
+   * aplica cap diário → chamadas além do teto retornam null sem HTTP request,
+   * previne runaway no backfill (pode processar centenas/produto).
+   */
+  private async scrapingBeeDownload(
+    url: string,
+  ): Promise<{ bytes: Buffer | null; reason: string }> {
+    const bytes = await scrapingBeeFetchBinary(url, {
+      label: `backfill-image:${url.slice(0, 80)}`,
+      timeoutMs: DOWNLOAD_TIMEOUT_MS,
+    });
+    if (bytes) return { bytes, reason: 'ok-via-scrapingbee' };
+    return { bytes: null, reason: 'scrapingbee-null' };
+  }
+}
+
+/**
+ * Sprint 276 (ADR 0093): quais reasons do direct download disparam fallback
+ * ScrapingBee. Lista conservadora: só patterns conhecidos de CDN datacenter
+ * block (403, 429, 451). 404 nunca retry (recurso de fato não existe).
+ * 5xx já retentam no próximo ciclo (transiente CDN), não precisa proxy.
+ */
+function shouldTryScrapingBee(reason: string): boolean {
+  return reason === 'http-403' || reason === 'http-429' || reason === 'http-451';
 }

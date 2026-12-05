@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { BackfillImagesService } from './backfill-images.service';
 import { BackfillImagesRepository } from './backfill-images.repository';
 import type { StorageService } from '../storage/storage.service.interface';
+import { __resetCounterForTest } from './utils/scraping-bee';
 
 type Fetch = typeof globalThis.fetch;
 
@@ -265,5 +266,114 @@ describe('BackfillImagesService', () => {
     });
     expect(result).toBe('errored');
     expect(repo.updateImageUrl).not.toHaveBeenCalled();
+  });
+
+  // Sprint 276 (ADR 0093): direct download 403 → fallback ScrapingBee.
+  describe('S276: ScrapingBee binary fallback em CDN datacenter block', () => {
+    const originalKey = process.env.SCRAPINGBEE_API_KEY;
+
+    afterEach(() => {
+      if (originalKey === undefined) delete process.env.SCRAPINGBEE_API_KEY;
+      else process.env.SCRAPINGBEE_API_KEY = originalKey;
+      __resetCounterForTest();
+    });
+
+    it('direct 403 + API_KEY presente → ScrapingBee binary entrega bytes', async () => {
+      process.env.SCRAPINGBEE_API_KEY = 'test-key';
+      __resetCounterForTest();
+
+      const repo = buildRepoMock();
+      const storage = buildStorageMock();
+      repo.findSnapshot.mockResolvedValue({
+        id: 'p-eroski',
+        imageUrl: null,
+        deletedAt: null,
+      });
+      repo.updateImageUrl.mockResolvedValue();
+      storage.isManagedUrl.mockReturnValue(false);
+      storage.uploadImage.mockResolvedValue({
+        url: 'https://pub.r2.dev/products/p-eroski.jpg',
+        key: 'products/p-eroski.jpg',
+      });
+
+      globalThis.fetch = mockFetchSequence([
+        // direct Eroski CDN → 403
+        { ok: false, status: 403 } as Partial<Response>,
+        // ScrapingBee proxy → 200 + bytes
+        {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+        } as Partial<Response>,
+      ]) as unknown as Fetch;
+
+      const svc = buildService(repo, storage);
+      const result = await svc.backfillFromSource({
+        productId: 'p-eroski',
+        sourceUrl: 'https://supermercado.eroski.es/images/42.jpg',
+      });
+
+      expect(result).toBe('uploaded');
+      expect(repo.updateImageUrl).toHaveBeenCalled();
+    });
+
+    it('direct 404 → NÃO tenta ScrapingBee (recurso de fato não existe)', async () => {
+      process.env.SCRAPINGBEE_API_KEY = 'test-key';
+      __resetCounterForTest();
+
+      const repo = buildRepoMock();
+      const storage = buildStorageMock();
+      repo.findSnapshot.mockResolvedValue({
+        id: 'p-dead',
+        imageUrl: null,
+        deletedAt: null,
+      });
+      storage.isManagedUrl.mockReturnValue(false);
+
+      const fetchMock = jest
+        .fn()
+        .mockResolvedValueOnce({ ok: false, status: 404 } as Partial<Response>);
+      globalThis.fetch = fetchMock as unknown as Fetch;
+
+      const svc = buildService(repo, storage);
+      const result = await svc.backfillFromSource({
+        productId: 'p-dead',
+        sourceUrl: 'https://supermercado.eroski.es/deleted.jpg',
+      });
+
+      expect(result).toBe('errored');
+      // Apenas 1 fetch — direct. ScrapingBee skipped.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(repo.markAttemptFail).toHaveBeenCalledWith('p-dead', '404');
+    });
+
+    it('direct 403 + API_KEY ausente → errored sem fallback', async () => {
+      delete process.env.SCRAPINGBEE_API_KEY;
+      __resetCounterForTest();
+
+      const repo = buildRepoMock();
+      const storage = buildStorageMock();
+      repo.findSnapshot.mockResolvedValue({
+        id: 'p-block',
+        imageUrl: null,
+        deletedAt: null,
+      });
+      storage.isManagedUrl.mockReturnValue(false);
+
+      const fetchMock = jest
+        .fn()
+        .mockResolvedValueOnce({ ok: false, status: 403 } as Partial<Response>);
+      globalThis.fetch = fetchMock as unknown as Fetch;
+
+      const svc = buildService(repo, storage);
+      const result = await svc.backfillFromSource({
+        productId: 'p-block',
+        sourceUrl: 'https://supermercado.eroski.es/blocked.jpg',
+      });
+
+      expect(result).toBe('errored');
+      // Só 1 fetch (direct) · ScrapingBee gated por API_KEY.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
   });
 });
