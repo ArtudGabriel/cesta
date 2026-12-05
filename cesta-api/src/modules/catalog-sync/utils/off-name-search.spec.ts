@@ -36,6 +36,23 @@ describe('significantTokens', () => {
   it('nome curto → menos tokens', () => {
     expect(significantTokens('Agua')).toEqual(['agua']);
   });
+
+  // S277 AJUSTE Reviewer (#282): `sin`/`con` NÃO são stopwords.
+  it('S277 AJUSTE: `sin` preservado (negação nutricional)', () => {
+    expect(significantTokens('Yogur Danone sin azucar')).toEqual([
+      'yogur',
+      'danone',
+      'sin',
+    ]);
+  });
+
+  it('S277 AJUSTE: `con` preservado (negação inversa)', () => {
+    expect(significantTokens('Leche Pascual con calcio')).toEqual([
+      'leche',
+      'pascual',
+      'con',
+    ]);
+  });
 });
 
 describe('parseOffQuantity', () => {
@@ -188,6 +205,55 @@ describe('tokensMatch', () => {
   it('OFF sem nome → false', () => {
     expect(tokensMatch('Leche entera Hacendado', {})).toBe(false);
   });
+
+  // S277 AJUSTE Reviewer (#282): bug negação + substring
+  describe('S277 AJUSTE: negação + word-boundary', () => {
+    it('sin açúcar (SEM) NÃO casa com OFF "con açúcar" (COM)', () => {
+      const off: OffSearchProduct = {
+        product_name_es: 'Yogur Danone con azucar',
+      };
+      // Produto "sin" exige token "sin" em OFF; OFF só tem "con"
+      expect(tokensMatch('Yogur Danone sin azucar', off)).toBe(false);
+    });
+
+    it('sin açúcar casa com OFF "sin açúcar" (negação equivalente)', () => {
+      const off: OffSearchProduct = {
+        product_name_es: 'Yogur Danone sin azucar añadido',
+      };
+      expect(tokensMatch('Yogur Danone sin azucar', off)).toBe(true);
+    });
+
+    it('con calcio NÃO casa com OFF "sin calcio"', () => {
+      const off: OffSearchProduct = {
+        product_name_es: 'Leche Pascual sin calcio',
+      };
+      expect(tokensMatch('Leche Pascual con calcio', off)).toBe(false);
+    });
+
+    it('word-boundary: token `sin` NÃO casa com "singular" (substring falha)', () => {
+      const off: OffSearchProduct = {
+        product_name_es: 'Yogur Danone singular azucar',
+      };
+      expect(tokensMatch('Yogur Danone sin azucar', off)).toBe(false);
+    });
+
+    it('word-boundary: token `coca` casa com "Coca-Cola" (hífen = boundary)', () => {
+      const off: OffSearchProduct = {
+        product_name_es: 'Coca-Cola zero original',
+      };
+      // normalize vira "coca cola zero original" → \bcoca\b bate
+      expect(tokensMatch('Coca zero original', off)).toBe(true);
+    });
+
+    it('word-boundary: token `ral` NÃO casa com "integral" (prefixo substring)', () => {
+      // Produto fake pra testar isolado: token `ral` (3 chars · passa min).
+      const off: OffSearchProduct = {
+        product_name_es: 'Pan integral 500g',
+      };
+      // Fabricar nome com só `ral` sig token
+      expect(tokensMatch('Pan ral grande', off)).toBe(false);
+    });
+  });
 });
 
 describe('pickStrictMatch', () => {
@@ -262,6 +328,43 @@ describe('pickStrictMatch', () => {
       },
     ];
     expect(pickStrictMatch(input, results)).toBeNull();
+  });
+
+  // S277 AJUSTE Reviewer (#282): STRICT rejeita falso-positivo de negação.
+  it('S277 AJUSTE: "Yogur sin azucar" NÃO bate OFF "Yogur con azucar"', () => {
+    const input = {
+      name: 'Yogur Danone sin azucar',
+      brand: 'Danone',
+      packageSize: 125,
+      packageUnit: 'GRAM',
+    };
+    const results: OffSearchProduct[] = [
+      {
+        product_name_es: 'Yogur Danone con azucar 125g',
+        brands: 'Danone',
+        quantity: '125 g',
+      },
+    ];
+    expect(pickStrictMatch(input, results)).toBeNull();
+  });
+
+  it('S277 AJUSTE: "Yogur sin azucar" bate OFF "Yogur sin azucar"', () => {
+    const input = {
+      name: 'Yogur Danone sin azucar',
+      brand: 'Danone',
+      packageSize: 125,
+      packageUnit: 'GRAM',
+    };
+    const results: OffSearchProduct[] = [
+      {
+        code: 'OK',
+        product_name_es: 'Yogur Danone sin azucar añadido 125g',
+        brands: 'Danone',
+        quantity: '125 g',
+      },
+    ];
+    const match = pickStrictMatch(input, results);
+    expect(match?.match.code).toBe('OK');
   });
 
   it('percorre results e para no primeiro que passa', () => {

@@ -81,20 +81,22 @@ Candidatos: canonical ativos, `ean=null`, `calories=null`, `brand!=null`,
 
 ## Verificação
 
-`off-name-search.spec.ts`: **29 pass · 0 fail** novo:
-- `normalize`: 1 case (lowercase+sem acentos).
-- `significantTokens`: 3 cases (top-3 drop stopwords · topN=2 · nome curto).
-- `parseOffQuantity`: 8 cases ("1 L", "1,5 L", "500 g", "500ml", "1kg",
-  "6 x 250 g", null, "aproximadamente").
-- `sizeMatch`: 5 cases (exato · ±10% ok · > 10% fail · unit mismatch ·
-  qty não parseável).
-- `brandMatch`: 4 cases (exato · CSV · acento · null).
-- `tokensMatch`: 4 cases (top-3 ok · 1 missing · fallback product_name ·
-  OFF sem nome).
-- `pickStrictMatch`: 5 cases (ALL pass · brand mismatch · size mismatch ·
-  tokens missing · percorre results).
+`off-name-search.spec.ts`: **39 pass · 0 fail** (10 novos vs commit 1 · S277 AJUSTE):
+- `significantTokens`: 5 cases (top-3 drop stopwords · topN=2 · nome curto ·
+  **S277 AJUSTE: `sin` preservado · `con` preservado**).
+- `tokensMatch`: 10 cases (base 4 + **6 S277 AJUSTE**):
+  - sin açúcar (SEM) NÃO casa com OFF "con açúcar".
+  - sin açúcar casa com OFF "sin açúcar".
+  - con calcio NÃO casa com OFF "sin calcio".
+  - word-boundary: `sin` NÃO casa "singular" (substring falha).
+  - word-boundary: `coca` casa "Coca-Cola" (hífen = boundary).
+  - word-boundary: `ral` NÃO casa "integral" (prefixo substring).
+- `pickStrictMatch`: 7 cases (base 5 + **2 S277 AJUSTE**: "Yogur sin azucar"
+  rejeita "Yogur con azucar" · aceita "Yogur sin azucar").
+- `normalize` · `parseOffQuantity` · `sizeMatch` · `brandMatch`:
+  preservados (17 cases).
 
-Script side: `node --check` OK · syntax válido.
+Script side: `node --check` OK · syntax válido · build dist OK.
 
 ## Dry-run antes (empirical pending Boss sign-off)
 
@@ -141,9 +143,31 @@ sample 500 = ~15min.
 
 **Envelope US\$10/serviço preservado · OFF gratuito**.
 
+## AJUSTE Reviewer (commit 2 · 2026-12-05)
+
+Reviewer apontou 3 bugs no STRICT original:
+
+1. **`sin`/`con` stopwords mataram negação**: "Yogur Danone sin azúcar"
+   e "Yogur Danone con azúcar" tinham mesmos top-3 tokens (yogur,
+   danone, azucar) porque `sin`/`con` eram dropped. STRICT aceitava
+   false-positive catastrófico — dado nutricional COM açúcar escrito
+   em produto SEM. Fix: removido `sin`/`con` de STOPWORDS.
+2. **`includes` substring produzia false-positive**: token `sin`
+   encontrava "singular", `coca` em "cocaína", `ral` em "integral".
+   Fix: `tokensMatch` usa regex word-boundary `\btoken\b` em string
+   normalizada (lowercase+sem acentos+espaços únicos).
+3. **Script duplicava matcher inline sem test**: lógica STRICT vivia
+   em TS + JS separados · drift inevitável. Fix: script importa
+   `cesta-api/dist/src/modules/catalog-sync/utils/off-name-search.js`
+   via `createRequire` (mesmo pattern que
+   `backfill-images-standalone.mjs`). Zero duplicação · spec é fonte
+   única da verdade. Pré-condição: `cd cesta-api && npm run build`.
+
 ## Boss guards
 
 - STRICT match 3-way (brand+tokens+size) · zero false-positive tolerance.
+- `sin`/`con` significativos preservam negação nutricional.
+- `\btoken\b` word-boundary rejeita substring match curto (min 3 chars).
 - Dry-run PRINT samples JSON antes apply · Boss curadoria manual.
 - `--apply` requer OK Boss (exceção documentada à autonomia Dev de
   [[feedback-image-enrichment-no-ok]]).

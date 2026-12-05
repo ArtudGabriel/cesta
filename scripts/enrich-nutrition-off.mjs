@@ -38,19 +38,24 @@ const require_ = createRequire(
 );
 const { PrismaClient } = require_('@prisma/client');
 
+// S277 AJUSTE Reviewer (#282): dedup inline matcher · importa compilado
+// `cesta-api/dist/src/modules/catalog-sync/utils/off-name-search.js`.
+// require_ root já é cesta-api/package.json · path relativo a cesta-api/.
+// Pré-condição: `cd cesta-api && npm run build` antes de rodar
+// --name-search. Mesma dep pattern que backfill-images-standalone.mjs.
+const { pickStrictMatch } = require_(
+  './dist/src/modules/catalog-sync/utils/off-name-search.js',
+);
+
 const OFF_BASE = 'https://world.openfoodfacts.org/api/v2/product';
 const OFF_SEARCH_BASE = 'https://world.openfoodfacts.org/cgi/search.pl';
 const OFF_TIMEOUT_MS = 10_000;
 const MIN_JITTER_MS = 500;
 const MAX_JITTER_MS = 1500;
 const IDENTIFIED_UA = 'Cesta/1.0 (contact: dev@usecesta.es) OFF-nutrition-enrich';
-// S277 (ADR 0094): STRICT match helpers inlined (script standalone sem
-// transpile · unit testados via cesta-api/src/modules/catalog-sync/utils/
-// off-name-search.spec.ts).
-const STOPWORDS = new Set([
-  'de', 'del', 'la', 'las', 'el', 'los', 'y', 'o', 'con', 'sin', 'para',
-  'por', 'pack', 'marca', 'ml', 'g', 'kg', 'l',
-]);
+// S277 AJUSTE Reviewer (#282): STRICT match helpers vêm do compilado
+// dist · zero duplicação de lógica. Spec em off-name-search.spec.ts
+// é a única fonte de verdade.
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -196,110 +201,6 @@ async function coverageSnapshot(prisma) {
     pctOfEan: Number(pctOfEan.toFixed(2)),
     perSuper,
   };
-}
-
-// S277 (ADR 0094) STRICT match helpers (duplica utils/off-name-search.ts pra
-// script standalone · mantém unit tests como fonte de verdade dos invariantes).
-
-function normalize(s) {
-  return s
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function significantTokens(name, top = 3) {
-  const out = [];
-  for (const raw of normalize(name).split(' ')) {
-    if (raw.length < 3) continue;
-    if (STOPWORDS.has(raw)) continue;
-    if (/^\d+$/.test(raw)) continue;
-    out.push(raw);
-    if (out.length >= top) break;
-  }
-  return out;
-}
-
-function parseOffQuantity(qty) {
-  if (!qty || typeof qty !== 'string') return null;
-  const normalized = qty.toLowerCase().replace(',', '.').trim();
-  const mul = normalized.match(/^(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*(kg|g|l|ml|cl|uds?|u)\b/);
-  if (mul) return canonToSize(Number.parseFloat(mul[1]) * Number.parseFloat(mul[2]), mul[3]);
-  const single = normalized.match(/^(\d+(?:\.\d+)?)\s*(kg|g|l|ml|cl|uds?|u)\b/);
-  if (single) return canonToSize(Number.parseFloat(single[1]), single[2]);
-  return null;
-}
-
-function canonToSize(v, u) {
-  if (!Number.isFinite(v) || v <= 0) return { grams: null, mls: null, units: null };
-  switch (u) {
-    case 'kg': return { grams: v * 1000, mls: null, units: null };
-    case 'g':  return { grams: v, mls: null, units: null };
-    case 'l':  return { grams: null, mls: v * 1000, units: null };
-    case 'ml': return { grams: null, mls: v, units: null };
-    case 'cl': return { grams: null, mls: v * 10, units: null };
-    case 'u': case 'ud': case 'uds': return { grams: null, mls: null, units: v };
-    default:   return { grams: null, mls: null, units: null };
-  }
-}
-
-function productToSize(size, unit) {
-  if (size == null || !Number.isFinite(size) || size <= 0) return { grams: null, mls: null, units: null };
-  switch (unit) {
-    case 'GRAM':       return { grams: size, mls: null, units: null };
-    case 'LITER':      return { grams: null, mls: size * 1000, units: null };
-    case 'MILLILITER': return { grams: null, mls: size, units: null };
-    case 'UNIT':       return { grams: null, mls: null, units: size };
-    default:           return { grams: null, mls: null, units: null };
-  }
-}
-
-function sizeMatch(product, offQty) {
-  const o = parseOffQuantity(offQty);
-  const p = productToSize(product.packageSize, product.packageUnit);
-  if (!o) return { ok: false, delta: null };
-  if (p.grams != null && o.grams != null) {
-    const d = ((o.grams - p.grams) / p.grams) * 100;
-    return { ok: Math.abs(d) <= 10, delta: d };
-  }
-  if (p.mls != null && o.mls != null) {
-    const d = ((o.mls - p.mls) / p.mls) * 100;
-    return { ok: Math.abs(d) <= 10, delta: d };
-  }
-  if (p.units != null && o.units != null) {
-    const d = ((o.units - p.units) / p.units) * 100;
-    return { ok: Math.abs(d) <= 10, delta: d };
-  }
-  return { ok: false, delta: null };
-}
-
-function brandMatch(pBrand, offBrands) {
-  if (!pBrand || !offBrands) return false;
-  const p = normalize(pBrand);
-  const toks = offBrands.split(',').map(normalize).filter((t) => t.length > 0);
-  if (toks.length === 0) return false;
-  return toks.some((t) => t === p || t.includes(p) || p.includes(t));
-}
-
-function tokensMatch(pName, off, topN = 3) {
-  const toks = significantTokens(pName, topN);
-  if (toks.length === 0) return false;
-  const offName = normalize(off.product_name_es ?? off.product_name ?? '');
-  if (!offName) return false;
-  return toks.every((t) => offName.includes(t));
-}
-
-function pickStrictMatch(input, results) {
-  for (const off of results) {
-    const b = brandMatch(input.brand, off.brands);
-    const t = tokensMatch(input.name, off);
-    const s = sizeMatch(input, off.quantity);
-    if (b && t && s.ok) return { match: off, score: { brand: b, tokens: t, size: s.ok, sizeDelta: s.delta } };
-  }
-  return null;
 }
 
 async function fetchOffSearch(brand, name) {

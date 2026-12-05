@@ -44,6 +44,13 @@ export interface StrictMatchResult {
   };
 }
 
+// Sprint 277 AJUSTE Reviewer (#282): `sin`/`con` NÃO são stopwords.
+// "Yogur Danone sin azúcar" (SEM açúcar) vs "Yogur Danone con azúcar"
+// (COM açúcar) — negação muda totalmente o dado nutricional. Dropar
+// `sin` fazia OFF search bater qualquer OFF "con azúcar" porque top-3
+// tokens (yogur, danone, azucar) eram iguais nos dois. Mantém como
+// significativos pra forçar match literal da palavra que inverte o
+// sentido (dado saúde errado pior que vazio).
 const STOPWORDS = new Set([
   'de',
   'del',
@@ -53,8 +60,6 @@ const STOPWORDS = new Set([
   'los',
   'y',
   'o',
-  'con',
-  'sin',
   'para',
   'por',
   'pack',
@@ -230,8 +235,16 @@ export function brandMatch(
 
 /**
  * Tokens match: todos os top-N significativos do product.name devem
- * aparecer no OFF product name (normalized). `name_es` prioridade ·
- * fallback `name`.
+ * aparecer no OFF product name (normalized) **COMO PALAVRA INTEIRA**.
+ *
+ * Sprint 277 AJUSTE Reviewer (#282): substring `includes` produzia
+ * false-positives com token curto. Ex: token `sin` encontrava substring
+ * em "singular", `coca` em "cocaína", `ral` em "integral". Match agora
+ * usa word-boundary regex `\btoken\b` — em string normalizada
+ * (lowercase + sem acentos + espaços únicos) os boundaries ficam
+ * entre letras/dígitos e espaço · comportamento previsível.
+ *
+ * `name_es` prioridade · fallback `name`.
  */
 export function tokensMatch(
   productName: string,
@@ -244,7 +257,12 @@ export function tokensMatch(
     offProduct.product_name_es ?? offProduct.product_name ?? '',
   );
   if (!offName) return false;
-  return tokens.every((t) => offName.includes(t));
+  return tokens.every((t) => {
+    // Escape regex metachars no token (números+letras do normalize NÃO
+    // introduzem metachars, mas defensive).
+    const safe = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`\\b${safe}\\b`).test(offName);
+  });
 }
 
 /**
