@@ -21,13 +21,16 @@ import type {
 // Novo pattern: sitemap discovery + per-URL JSON-LD detail fetch + overlay
 // ofertas.html para onPromotion/previousPrice (promo-only metadata).
 //
-// Cap: ALDI_MAX_PRODUCTS (default 300) — rollout incremental respeita polite
-// rate (politeFetchRaw ~2-5s jitter). 300 produtos ≈ 10-25min por sync.
-// Remover cap em sprint seguinte quando empírico confirmar estabilidade.
+// Cap: ALDI_MAX_PRODUCTS (default Infinity · sitemap full ~2966 URLs).
+// S219 (ADR 0028) nasceu com cap 300 pra rollout incremental. S280 (ADR 0096)
+// remove cap default: empírico 2026-12-05 prod=838 produtos / sitemap 2966
+// (28% cobertura) vs mercadona ~4000, dia ~12k, eroski 4500. Jitter
+// politeFetchRaw 1000-3000ms × 2966 ≈ 50min-2.5h · aceitável cron noturno
+// 07:00 CET isolado. Env ALDI_MAX_PRODUCTS ainda honrada pra testes/rollback.
 const SITEMAP_URL = 'https://www.aldi.es/sitemaps/.aldi-nord-sitemap-products.xml';
 const OFERTAS_URL = 'https://www.aldi.es/es/ofertas.html';
 const PRODUCT_URL_RE = /\/producto\/[\w\-áéíóúüñ]+-(\d+)\.html/i;
-const DEFAULT_MAX_PRODUCTS = 300;
+const DEFAULT_MAX_PRODUCTS = Number.POSITIVE_INFINITY;
 
 interface AldiOfertaOverlay {
   onPromotion: boolean;
