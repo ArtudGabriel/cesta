@@ -1,0 +1,35 @@
+# Cloudflare Worker — fetch-proxy para CDN datacenter-block fallback.
+#
+# Contexto (S275 ADR 0092): Froiz CDN retornou 403 pra IP Render us-east
+# ~2026-11-28; ScrapingBee ABANDONADO (Boss 2026-12-05 · trial esgotou ·
+# não paga). Este Worker faz fetch do URL alvo do edge Cloudflare (IP
+# residential-like) e devolve o body + content-type pro cesta-api.
+#
+# Autenticação: X-Proxy-Token header · segredo wrangler secret put.
+# Zero polling · cesta-api chama sob demanda quando bareFetch falha.
+#
+# Custo: free tier 100k req/dia · worst-case Froiz weekly cron =
+# ~2000 páginas + 1 sitemap = 2001 req/semana = 286/dia · dentro folga.
+#
+# Spike S275: se CF edge IP também receber 403 do Froiz, reporta e
+# avaliar outros routes (residential proxy pago · Puppeteer local).
+
+name = "cesta-fetch-proxy"
+main = "src/worker.js"
+compatibility_date = "2026-11-28"
+
+[observability]
+enabled = true
+
+# Allowlist de domínios que o proxy aceita (defense-in-depth · evita
+# virar open proxy). Boss edita conforme necessidade.
+#
+# IDENTIFIED_UA: UA enviada pro origin · identificada (Boss 2026-12-05
+# VETO UA browser). Boss customiza contact string no deploy. Vazio →
+# fallback literal `Cesta/1.0 (+contact-via: cesta-fetch-proxy)`.
+[vars]
+ALLOWED_HOSTS = "supermercado.froiz.com,www.eroski.es"
+IDENTIFIED_UA = "Cesta/1.0 (+contact-via: cesta-fetch-proxy)"
+
+# TOKEN é SECRET · definir via `wrangler secret put PROXY_TOKEN` (não
+# comitar). cesta-api lê CF_WORKER_PROXY_TOKEN do env Render.
